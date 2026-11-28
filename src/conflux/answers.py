@@ -305,6 +305,27 @@ def _check(con, intent, role, question) -> Answer:
         return ans
 
     norm = lambda s: " ".join(s.lower().split()).strip(" .;")
+    # Meaning, not keywords: a sentence that contains the approved value can still
+    # deny it ("is not Tuesday 10:00") or leave it open ("Tuesday 10:00 or Friday 18:00").
+    sentence = question.lower()
+    neg = re.search(r"\b(?:not|never|no longer|isn't|wasn't|won't|aren't|cannot|can't"
+                    r"|instead of|rather than|except|other than)\b|n't\b", sentence)
+    either = re.search(r"\b(?:or|and/or|either|maybe|perhaps|possibly|whichever)\b|/", claimed.lower())
+    if neg and norm(base.value) in norm(sentence):
+        ans.text = (f"That contradicts the record. The sentence denies the approved value: the "
+                    f"approved {intent.attribute} for {name} is {base.value} "
+                    f"({ans.check['record_id']}).")
+        ans.check["result"] = "contradicts"
+        ans.check["why"] = "negates the approved value"
+        ans.confidence = 1.0
+        return ans
+    if either:
+        ans.text = (f"That names more than one possible value, so I can't confirm it. "
+                    f"The approved {intent.attribute} for {name} is {base.value} "
+                    f"({ans.check['record_id']}). Say which single value you mean.")
+        ans.check["result"] = "ambiguous"
+        ans.confidence = 0.5
+        return ans
     if norm(claimed) == norm(base.value) or norm(base.value) in norm(claimed):
         ans.text = (f"That matches the record: the approved {intent.attribute} for "
                     f"{name} is {base.value}.")
@@ -607,20 +628,24 @@ def project_detail(con: sqlite3.Connection, project_id: str, role: str,
                 "timeline": []}
 
     marks = ",".join("?" for _ in levels)
+    # the as-of date is a cutoff for everything on the page, not just the search
+    cut, cut_args = ("", ())
+    if as_of:
+        cut, cut_args = " AND ts<=?", (as_of,)
     records = [dict(r) for r in con.execute(
         f"""SELECT record_id, kind, ts, status, visibility, title, body, author_id
             FROM record
-            WHERE project_id=? AND company_id=? AND visibility IN ({marks})
+            WHERE project_id=? AND company_id=? AND visibility IN ({marks}){cut}
             ORDER BY ts DESC LIMIT 200""",
-        (project_id, company_id, *levels))]
+        (project_id, company_id, *levels, *cut_args))]
 
     claims = [dict(r) for r in con.execute(
         f"""SELECT claim_id, record_id, attribute, value, status, ts, reason,
                    replaced_value
             FROM claim
-            WHERE project_id=? AND company_id=? AND visibility IN ({marks})
+            WHERE project_id=? AND company_id=? AND visibility IN ({marks}){cut}
             ORDER BY ts DESC""",
-        (project_id, company_id, *levels))]
+        (project_id, company_id, *levels, *cut_args))]
 
     timeline = sorted(
         ({"at": c["ts"][:10], "value": c["value"], "status": c["status"],
