@@ -4,8 +4,9 @@
 
 ### [▶ Open the live demo](https://amuser-eggbeater-evident.ngrok-free.dev)
 
-`https://amuser-eggbeater-evident.ngrok-free.dev` — no signup, read-only, runs on the
-organiser's dataset. The first visit shows an ngrok interstitial once; click **Visit Site**.
+`https://amuser-eggbeater-evident.ngrok-free.dev` — the landing page opens the read-only
+demo workspace on the organiser's dataset. Creating your own company is a separate signup:
+the first user becomes its admin and invites everyone else with a role. The first visit shows an ngrok interstitial once; click **Visit Site**.
 
 > A question like *"what is the current approved release window for Atlas checkout, and
 > why did it change?"* has a correct answer in the record — and three wrong ones that are
@@ -197,7 +198,7 @@ the reader used, and answers from that record with its status attached:
 | `how many days do the pilot notes mention` | M027, M035, M043 | **30 days** |
 | `what is the approved retention period` | D008, D007, N002 | **90 days** (ledger) |
 
-## Any workbook, not just ours
+## Choosing the right project
 
 
 
@@ -222,7 +223,7 @@ named:
 
 The landing page is a product page, not a search box: what the problem is, how the
 resolver works, and the four verdicts it is allowed to return. **Open the live demo**
-goes straight into the workspace, no signup.
+opens the read-only demo workspace on the organiser's dataset. Signing up creates your own company, with you as its admin; everyone else joins by invite.
 
 ![An answered question](docs/img/answer.png)
 
@@ -287,12 +288,31 @@ A serverless host (Vercel, Netlify) cannot run this app: SQLite needs a disk, an
 serverless filesystems are read-only and ephemeral — every upload would vanish.
 See [docs/WORKFLOW.md](docs/WORKFLOW.md) for the caveats.
 
+## Role-access test results (live demo, 28 Nov 2026)
+
+Tested against the public demo with one fresh account per role (admin invites each role, invitee sets a password through the single-use link). Demo credentials are not published here; they are held privately by the team.
+
+| Check | External | Staff | Manager |
+|---|---|---|---|
+| Sign up, invite, accept, login | pass | pass | pass |
+| Session role reported by server | External | Staff | Manager |
+| Atlas checkout release window (Internal) | refuse | answer: Tuesday 10:00, was Friday 18:00 (D003, D002, N001) | answer: same |
+| Ember mobile (fully Restricted) | refuse | refuse | answer: 24-hour coverage, was business hours (D023, D022, N005) |
+| Claiming a higher role in the request body while logged in | ignored (server role wins) | ignored | n/a |
+
+What this shows:
+- Access is decided on the server from the session role. A body-supplied `role` cannot raise a logged-in user's access.
+- External never receives a value or citation. Staff is blocked from Restricted projects. Manager sees everything.
+- Refusal wording is the same as the "nothing recorded" wording, so a restricted record's existence is not revealed.
+
+Caveat: a newly signed-up company starts with an empty workspace, so its users get "abstain" on every question until a workbook is uploaded. The seeded organiser dataset is served by the demo workspace, where the role is set per request.
+
 ## Run it
 
 ```bash
 make setup          # venv + deps + .env
 make ingest         # workbook → data/corpus.db  (~1 s)
-make test           # 47 tests
+make test           # 125 test functions, 20 files
 make bench          # scoreboard
 make ui             # build the React interface
 make serve          # http://127.0.0.1:8000/ui/   (API docs at /docs)
@@ -325,7 +345,7 @@ src/conflux/
   bench.py     scoring + the as-of regression sweep
   cli.py       ingest · ask · bench · check · serve
   api.py       FastAPI (JSON; UI deliberately last)
-tests/         29 tests: data, extraction, verdicts, as-of, access, secrets
+tests/         125 test functions in 20 files: data, extraction, verdicts, as-of, access, secrets
 bench/keys.json  hand-written expectations for the 14 practice queries
 ```
 
