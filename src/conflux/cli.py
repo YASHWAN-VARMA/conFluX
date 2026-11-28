@@ -74,27 +74,31 @@ def log_query(con: sqlite3.Connection, ans: Answer,
 
 # ────────────────────────────────────────────────────────── commands
 def cmd_ingest(args: argparse.Namespace) -> int:
-    # build_db drops every table. If real accounts exist, that is destructive.
-    if DB_PATH.exists():
+    """Load the demo workbook.
+
+    On a fresh checkout this builds the database. On a live one it reloads ONLY
+    the demo tenant: other companies, their accounts and their uploads are left
+    alone. `--force` still does the full rebuild, for when that is what you want.
+    """
+    from .ingest import refresh_tenant
+
+    if DB_PATH.exists() and not getattr(args, "force", False):
         try:
             con = connect()
+            others = con.execute(
+                "SELECT count(*) FROM company WHERE company_id<>'demo'").fetchone()[0]
             users = con.execute("SELECT count(*) FROM app_user").fetchone()[0]
-            uploads = con.execute("SELECT count(*) FROM upload").fetchone()[0]
         except SystemExit:
-            users = uploads = 0
-        if (users or uploads) and not getattr(args, "force", False):
-            print(f"  refusing to rebuild: this database has {users} account(s) and "
-                  f"{uploads} upload(s).\n"
-                  f"  build_db drops every table, including accounts.\n"
-                  f"  Re-run with --force to wipe anyway.")
-            return 1
-    meta = build_db()
-    print("index built")
+            others = users = 0
+        meta = refresh_tenant()
+        print("demo tenant refreshed" + (
+            f" — kept {others} other workspace(s) and {users} account(s)"
+            if others or users else ""))
+    else:
+        meta = build_db()
+        print("index built (full rebuild)" if DB_PATH.exists() else "index built")
     for k, v in meta.items():
         print(f"  {k:<18} {v}")
-    print("\nclaims")
-    for k in ("claims", "rule_coverage_pct", "documents_with_claim", "attributes"):
-        print(f"  {k:<22} {meta.get(k)}")
     return 0
 
 

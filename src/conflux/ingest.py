@@ -544,6 +544,75 @@ def insert_tenant_data(con: sqlite3.Connection, xlsx: Path, company_id: str,
     }
 
 
+def load_tenant(con: sqlite3.Connection, xlsx: Path, company_id: str,
+                prefix: str = "") -> dict:
+    """Load one workbook into one tenant: records, claims, access matrix, index.
+
+    Shared by the full build and by the in-place refresh, so the two can never
+    drift apart.
+    """
+    counts = Counter(r.kind for r in load_records(xlsx, prefix=prefix))
+    inserted = insert_tenant_data(con, xlsx, company_id, prefix=prefix, replace=True)
+
+    from .extract import extract_all, persist
+    claims, coverage = extract_all(load_records(xlsx, prefix=prefix))
+    persist(con, claims, company_id=company_id)
+    seed_access_rules(con, company_id)
+    con.commit()
+    return {
+        "records": inserted["records"],
+        "projects": inserted["projects"],
+        "restricted_records": inserted["restricted_records"],
+        "by_kind": dict(counts),
+        "claims": len(claims),
+        "rule_coverage_pct": coverage.get("rule_coverage_pct", 0.0),
+        "documents_with_claim": coverage.get("documents_with_claim", 0),
+        "attributes": len(coverage.get("attributes", [])),
+    }
+
+
+def refresh_tenant(path: Path = DB_PATH, xlsx: Path = CORPUS_XLSX,
+                   company_id: str = DEMO_COMPANY, prefix: str = "") -> dict:
+    """Reload one tenant inside an existing database. Other tenants are untouched.
+
+    `build_db` drops every table, which is fine for a fresh checkout and
+    destructive on a live demo: it deletes other companies, their accounts and
+    their uploads. This is the safe path, and it is what `make ingest` uses when
+    the database already exists.
+    """
+    if not Path(path).exists():
+        return build_db(path=path, xlsx=xlsx, company_id=company_id, prefix=prefix)
+
+    con = sqlite3.connect(path)
+    con.row_factory = sqlite3.Row
+    if not con.execute("SELECT 1 FROM company WHERE company_id=?",
+                       (company_id,)).fetchone():
+        con.close()
+        return build_db(path=path, xlsx=xlsx, company_id=company_id, prefix=prefix)
+
+    meta = load_tenant(con, xlsx, company_id, prefix)
+    now = datetime.now().replace(microsecond=0).isoformat()
+    rows = {
+        "built_at": now,
+        "source": xlsx.name,
+        "company_id": company_id,
+        "id_prefix": prefix,
+        "records": meta["records"],
+        "by_kind": json.dumps(meta["by_kind"]),
+        "projects": meta["projects"],
+        "restricted_records": meta["restricted_records"],
+        "schema_version": SCHEMA_VERSION,
+        "claims": meta["claims"],
+        "rule_coverage_pct": meta["rule_coverage_pct"],
+        "documents_with_claim": meta["documents_with_claim"],
+        "attributes": meta["attributes"],
+    }
+    con.executemany("INSERT OR REPLACE INTO meta (key,value) VALUES (?,?)", list(rows.items()))
+    con.commit()
+    con.close()
+    return rows
+
+
 def build_db(path: Path = DB_PATH, xlsx: Path = CORPUS_XLSX,
              company_id: str = DEMO_COMPANY, prefix: str = "") -> dict:
     """Create the database from scratch and load one tenant's workbook."""
@@ -557,28 +626,21 @@ def build_db(path: Path = DB_PATH, xlsx: Path = CORPUS_XLSX,
                 (company_id, "Demo — Atlas checkout" if company_id == DEMO_COMPANY else company_id,
                  prefix.rstrip("-") or DEMO_COMPANY, now, int(company_id == DEMO_COMPANY)))
 
-    counts = Counter(r.kind for r in load_records(xlsx, prefix=prefix))
-    inserted = insert_tenant_data(con, xlsx, company_id, prefix=prefix, replace=False)
-
-    # claims are part of building the index, not an optional extra step
-    from .extract import extract_all, persist
-    claims, coverage = extract_all(load_records(xlsx, prefix=prefix))
-    persist(con, claims, company_id=company_id)
-    seed_access_rules(con, company_id)
+    loaded = load_tenant(con, xlsx, company_id, prefix)
     meta = {
         "built_at": now,
         "source": xlsx.name,
         "company_id": company_id,
         "id_prefix": prefix,
-        "records": inserted["records"],
-        "by_kind": json.dumps(dict(counts)),
-        "projects": inserted["projects"],
-        "restricted_records": inserted["restricted_records"],
+        "records": loaded["records"],
+        "by_kind": json.dumps(loaded["by_kind"]),
+        "projects": loaded["projects"],
+        "restricted_records": loaded["restricted_records"],
         "schema_version": SCHEMA_VERSION,
-        "claims": len(claims),
-        "rule_coverage_pct": coverage.get("rule_coverage_pct", 0.0),
-        "documents_with_claim": coverage.get("documents_with_claim", 0),
-        "attributes": len(coverage.get("attributes", [])),
+        "claims": loaded["claims"],
+        "rule_coverage_pct": loaded["rule_coverage_pct"],
+        "documents_with_claim": loaded["documents_with_claim"],
+        "attributes": loaded["attributes"],
     }
     con.executemany("INSERT INTO meta (key,value) VALUES (?,?)", list(meta.items()))
     con.commit()

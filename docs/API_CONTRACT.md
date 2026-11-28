@@ -195,7 +195,8 @@ the query**, so nothing above the viewer's clearance enters the candidate set.
 
 ### `GET /projects/{project_id}`
 The project page: the project, its records, its claims and its decision timeline,
-all access-filtered. `withheld` counts records above the viewer's level (count only).
+all access-filtered. Nothing above the viewer's level is counted or mentioned, so the
+response cannot be used to detect that a hidden record exists.
 
 ```json
 {"ok": true,
@@ -203,7 +204,7 @@ all access-filtered. `withheld` counts records above the viewer's level (count o
  "records": [{"record_id": "D003", "kind": "document", "status": "Approved", "...": "..."}],
  "claims":  [{"attribute": "release window", "value": "Tuesday 10:00", "status": "Approved"}],
  "timeline": [{"at": "2026-08-05", "value": "Friday 18:00", "status": "Approved"}],
- "withheld": 0}
+ "timeline": []}
 ```
 
 ## Cost
@@ -256,7 +257,7 @@ Response `200` — the `Answer` object (mirrored in `web/src/types.ts`):
     {"record_id": "D001", "kind": "document", "status": "Draft",
      "quote": "Friday 18:00", "role_in_answer": "rejected"}
   ],
-  "withheld": {},
+
   "confidence": 1.0,
   "text": "The current approved release window for Atlas checkout is Tuesday 10:00. …",
   "intent": {"kind": "current", "parser": "rule"},
@@ -282,7 +283,12 @@ Response `200` — the `Answer` object (mirrored in `web/src/types.ts`):
 | `refuse` | evidence exists above the viewer's clearance | grey card, **same text as `abstain`** |
 | `abstain` | nothing in the record answers this | grey card, add `ask_whom` |
 
-`withheld.records` is a **count only** and must never be rendered as evidence or
+`withheld` is **audit data and never leaves the server**: it is stripped by
+`Answer.public_dict()` before the response is built, so /ask and /projects cannot
+be used to detect hidden records. It is written to the query log and shown by the
+CLI. The old `withheld` field was removed from the contract; if you are reading an
+older copy, treat it as gone.
+
 used to name a document.
 
 ### `intent.kind`

@@ -84,6 +84,22 @@ def _scoped_project(con, who: dict, project_id: str | None) -> None:
         raise HTTPException(404, "no such project in this workspace")
 
 
+def _require_visible_project(con, who: dict, project_id: str | None) -> None:
+    """Ownership *and* visibility, or the same 404 either way.
+
+    Checking ownership alone still leaks: a restricted project returned 200 with
+    a refusal while an unknown id returned 404, so a caller could enumerate which
+    projects exist without ever reading one.
+    """
+    _scoped_project(con, who, project_id)
+    if not project_id:
+        return
+    visible = {p["project_id"] for p in
+               _visible_projects(con, who["company_id"], who["role"])}
+    if project_id not in visible:
+        raise HTTPException(404, "no such project in this workspace")
+
+
 def _visible_projects(con, company_id: str, role: str) -> list[dict]:
     """Projects the viewer can read at least one record in, with counts of what
     they can read. Nothing here is derived from records above their access."""
@@ -639,8 +655,36 @@ def cost() -> dict:
 
 
 @app.get("/questions")
-def questions() -> dict:
-    return {"groups": GROUPS}
+def questions(
+    role: str = Query("Staff", max_length=40),
+    preview_role: str | None = Query(None, max_length=40),
+    conflux_session: str | None = Cookie(default=None),
+) -> dict:
+    """Suggested questions, filtered to projects this caller can actually read.
+
+    The list is static, so without filtering it advertises a restricted project
+    by name — a leak in the prompt itself, and a suggestion that can only end in
+    a refusal.
+    """
+    who = _principal(conflux_session, role, preview_role)
+    con = connect()
+
+    visible_projects = _visible_projects(con, who["company_id"], who["role"])
+    if not visible_projects:
+        # nothing readable: suggesting questions would only invite refusals
+        return {"groups": [], "role": who["role"]}
+    visible = {p["project_name"].lower() for p in visible_projects}
+    hidden = {r["project_name"].lower() for r in con.execute(
+        "SELECT project_name FROM project WHERE company_id=?",
+        (who["company_id"],))} - visible
+
+    groups = []
+    for group in GROUPS:
+        items = [i for i in group.get("items", [])
+                 if not any(h and h in i["q"].lower() for h in hidden)]
+        if items:
+            groups.append({**group, "items": items})
+    return {"groups": groups, "role": who["role"]}
 
 
 @app.get("/projects/{project_id}")
@@ -653,7 +697,7 @@ def project(project_id: str, role: str = "Staff",
 
     con = connect()
     who = _principal(conflux_session, role, preview_role)
-    _scoped_project(con, who, project_id)
+    _require_visible_project(con, who, project_id)
     if project_id not in {p["project_id"] for p in
                           _visible_projects(con, who["company_id"], who["role"])}:
         raise HTTPException(404, "no such project in this workspace")
@@ -669,7 +713,7 @@ def timeline(project_id: str, role: str = "Staff", as_of: str | None = None,
              conflux_session: str | None = Cookie(default=None)) -> dict:
     who = _principal(conflux_session, role, preview_role)
     con = connect()
-    _scoped_project(con, who, project_id)
+    _require_visible_project(con, who, project_id)
     ans = answer_question(con, f"when did it change for {project_id}", who["role"],
                           as_of=as_of, project_id=project_id,
                           company_id=who["company_id"])
