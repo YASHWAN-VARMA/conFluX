@@ -63,9 +63,44 @@ def _principal(session: str | None, body_role: str | None,
                     "user_id": s["user_id"], "auth": "session",
                     "company_name": s["company_name"], "app_role": s["role"],
                     "preview_as": previewed}
+    # Signed out: only the synthetic public demo workspace is reachable, never a
+    # real company. The role here is a *simulation* for the jury demo and it can
+    # only ever select among views of that synthetic dataset.
     role = body_role or "Staff"
     return {"company_id": DEMO, "role": role, "user_id": None, "auth": "demo",
-            "company_name": "Atlas (demo workspace)", "app_role": None}
+            "company_name": "Atlas (demo workspace)", "app_role": None,
+            "demo_simulation": True}
+
+
+def _scoped_project(con, who: dict, project_id: str | None) -> None:
+    """A project id must belong to the caller's own workspace. Applies to the
+    signed-in company and to the public demo alike, so a signed-out caller
+    cannot name a real company's project."""
+    if not project_id:
+        return
+    owned = con.execute("SELECT 1 FROM project WHERE project_id=? AND company_id=?",
+                        (project_id, who["company_id"])).fetchone()
+    if not owned:
+        raise HTTPException(404, "no such project in this workspace")
+
+
+def _visible_projects(con, company_id: str, role: str) -> list[dict]:
+    """Projects the viewer can read at least one record in, with counts of what
+    they can read. Nothing here is derived from records above their access."""
+    from .retrieve import allowed_levels
+    levels = sorted(allowed_levels(con, company_id, role))
+    if not levels:
+        return []
+    marks = ",".join("?" for _ in levels)
+    rows = con.execute(
+        f"""SELECT p.project_id, p.project_name, count(r.record_id) AS records
+            FROM project p JOIN record r
+              ON r.project_id = p.project_id AND r.company_id = p.company_id
+             AND r.visibility IN ({marks})
+            WHERE p.company_id = ?
+            GROUP BY p.project_id, p.project_name ORDER BY p.project_id""",
+        (*levels, company_id)).fetchall()
+    return [dict(r) for r in rows]
 
 
 # ─────────────────────────────────────────────────────────── models
@@ -192,9 +227,10 @@ def me(conflux_session: str | None = Cookie(default=None)) -> dict:
     if not s:
         return {"authenticated": False, "demo": True,
                 "company": {"company_id": DEMO, "name": "Atlas (demo workspace)"}}
+    # teammates' emails and roles are admin business; everyone else gets none
     users = [dict(r) for r in con.execute(
         "SELECT user_id,email,name,role FROM app_user WHERE company_id=? ORDER BY created_at",
-        (s["company_id"],))]
+        (s["company_id"],))] if s["role"] == "admin" else []
     return {"authenticated": True, "user": s, "company": {
         "company_id": s["company_id"], "name": s["company_name"], "slug": s["slug"]},
         "team": users}
@@ -307,6 +343,8 @@ def list_uploads(conflux_session: str | None = Cookie(default=None)) -> dict:
     s = auth.get_session(con, conflux_session)
     if not s:
         return {"uploads": [], "note": "sign in to see upload history"}
+    if s["role"] not in ("admin", "manager"):
+        return {"uploads": [], "note": "upload history is for admins and managers"}
     return {"uploads": pipeline.uploads_for(con, s["company_id"])}
 
 
@@ -372,11 +410,26 @@ def add_record(req: ComposeRequest,
         raise HTTPException(401, "sign in to add records")
     if s["role"] not in ("admin", "manager", "staff"):
         raise HTTPException(403, "your role cannot add records")
+    status, visibility = req.status, req.visibility
+    if s["role"] == "staff":
+        # Authority is decided on the server. A contributor can add evidence but
+        # cannot mint it: no ratified minutes, no approved document, no Restricted.
+        if req.kind == "meeting":
+            raise HTTPException(403, "only a manager or admin can record ratified minutes")
+        if visibility != "Internal":
+            raise HTTPException(403, "only a manager or admin can restrict a record")
+        if req.kind == "document":
+            status = status or "Draft"
+            if status not in ("Draft", "Reference", "Unapproved"):
+                raise HTTPException(403, "only a manager or admin can approve a document")
+        if req.project_id not in {p["project_id"] for p in
+                                  _visible_projects(con, s["company_id"], s["viewer_role"])}:
+            raise HTTPException(404, "no such project in this workspace")
     try:
         return compose.add_record(
             con, s["company_id"], s["slug"], project_id=req.project_id,
-            kind=req.kind, body=req.body, title=req.title, status=req.status,
-            visibility=req.visibility, ts=req.ts)
+            kind=req.kind, body=req.body, title=req.title, status=status,
+            visibility=visibility, ts=req.ts)
     except compose.ComposeError as exc:
         raise HTTPException(400, str(exc)) from exc
 
@@ -422,13 +475,7 @@ def ask(req: AskRequest, conflux_session: str | None = Cookie(default=None)) -> 
     who = _principal(conflux_session, req.role, req.preview_role)
     con = connect()
 
-    # a signed-in user may only name a project that belongs to their company
-    if req.project_id and who["auth"] == "session":
-        owned = con.execute(
-            "SELECT 1 FROM project WHERE project_id=? AND company_id=?",
-            (req.project_id, who["company_id"])).fetchone()
-        if not owned:
-            raise HTTPException(403, "that project belongs to another workspace")
+    _scoped_project(con, who, req.project_id)
 
     try:
         answer = answer_question(con, req.question, who["role"], as_of=req.as_of,
@@ -443,10 +490,11 @@ def ask(req: AskRequest, conflux_session: str | None = Cookie(default=None)) -> 
             answer.text = polished
 
     log_query(con, answer, company_id=who["company_id"], user_id=who["user_id"])
-    payload = answer.to_dict()
+    payload = answer.public_dict()        # no withheld counts, no visibility classes
     payload["principal"] = {"auth": who["auth"], "role": who["role"],
                             "company": who["company_name"],
-                            "app_role": who["app_role"]}
+                            "app_role": who["app_role"],
+                            "demo_simulation": bool(who.get("demo_simulation"))}
     return payload
 
 
@@ -458,6 +506,7 @@ def search_records(
     as_of: str | None = None,
     project_id: str | None = None,
     k: int = Query(8, ge=1, le=20),
+    preview_role: str | None = Query(None, max_length=40),
     conflux_session: str | None = Cookie(default=None),
 ) -> dict:
     """Related records for a question — retrieval only.
@@ -469,14 +518,9 @@ def search_records(
     from .retrieve import search as retrieve_search
 
     con = connect()
-    who = _principal(conflux_session, role)
+    who = _principal(conflux_session, role, preview_role)
 
-    if project_id and who["auth"] == "session":
-        owned = con.execute(
-            "SELECT 1 FROM project WHERE project_id=? AND company_id=?",
-            (project_id, who["company_id"])).fetchone()
-        if not owned:
-            raise HTTPException(403, "that project belongs to another workspace")
+    _scoped_project(con, who, project_id)
 
     hits = retrieve_search(con, q, who["role"], company_id=who["company_id"],
                            as_of=as_of, project_id=project_id, limit=k)
@@ -486,26 +530,37 @@ def search_records(
 
 
 @app.get("/health")
-def health(conflux_session: str | None = Cookie(default=None)) -> dict:
-    who = _principal(conflux_session, None)
+def health(role: str = Query("Staff", max_length=40),
+           preview_role: str | None = Query(None, max_length=40),
+           conflux_session: str | None = Cookie(default=None)) -> dict:
+    from .retrieve import allowed_levels
+    who = _principal(conflux_session, role, preview_role)
     con = connect()
-    row = con.execute("SELECT count(*) FROM record WHERE company_id=?",
-                      (who["company_id"],)).fetchone()[0]
-    claims = con.execute("SELECT count(*) FROM claim WHERE company_id=?",
-                         (who["company_id"],)).fetchone()[0]
-    window = con.execute(
-        "SELECT MIN(ts) AS first_ts, MAX(ts) AS last_ts FROM record WHERE company_id=?",
-        (who["company_id"],)).fetchone()
+    levels = sorted(allowed_levels(con, who["company_id"], who["role"]))
+    if levels:
+        marks = ",".join("?" for _ in levels)
+        row = con.execute(
+            f"SELECT count(*) FROM record WHERE company_id=? AND visibility IN ({marks})",
+            (who["company_id"], *levels)).fetchone()[0]
+        claims = con.execute(
+            f"SELECT count(*) FROM claim WHERE company_id=? AND visibility IN ({marks})",
+            (who["company_id"], *levels)).fetchone()[0]
+        window = con.execute(
+            f"""SELECT MIN(ts) AS first_ts, MAX(ts) AS last_ts FROM record
+                WHERE company_id=? AND visibility IN ({marks})""",
+            (who["company_id"], *levels)).fetchone()
+    else:
+        row = claims = 0
+        window = {"first_ts": None, "last_ts": None}
     return {"ok": True, "records": row, "claims": claims,
             "model": LLM.attempts()[0][2] if LLM.usable else "(offline: template mode)",
-            # what answers if the primary provider dies: the backup provider's
-            # first model, else the primary's own spare
             "fallback_model": (
                 LLM.model2 if LLM.backup_ok
                 else (LLM.fallbacks[0] if LLM.fallbacks else None)) if LLM.usable else None,
             "fallback_provider": ("secondary" if LLM.backup_ok else
                                   ("primary" if LLM.fallbacks else None)),
             "company": who["company_name"], "auth": who["auth"], "db": DB_PATH.name,
+            "demo_simulation": bool(who.get("demo_simulation")),
             # the reader must not have to guess a date: a workspace whose records
             # start in October has nothing to say "as of" a hard-coded August day
             "as_of_default": (window["last_ts"] or "")[:10] or None,
@@ -513,17 +568,19 @@ def health(conflux_session: str | None = Cookie(default=None)) -> dict:
 
 
 @app.get("/projects")
-def projects(conflux_session: str | None = Cookie(default=None)) -> dict:
-    who = _principal(conflux_session, None)
+def projects(role: str = Query("Staff", max_length=40),
+             preview_role: str | None = Query(None, max_length=40),
+             conflux_session: str | None = Cookie(default=None)) -> dict:
+    """Only projects the viewer can read, with counts of the records they can read.
+
+    Project names are not treated as public: a role that may read nothing (the
+    workbook's External) gets an empty list, the same as a project that does not
+    exist, so no card, count or name hints at what sits above their access.
+    """
+    who = _principal(conflux_session, role, preview_role)
     con = connect()
-    rows = con.execute(
-        """SELECT p.project_id, p.project_name,
-                  (SELECT count(*) FROM record r WHERE r.project_id=p.project_id) AS records,
-                  (SELECT count(*) FROM record r WHERE r.project_id=p.project_id
-                     AND r.visibility='Restricted') AS restricted
-           FROM project p WHERE p.company_id=? ORDER BY p.project_id""",
-        (who["company_id"],)).fetchall()
-    return {"projects": [dict(r) for r in rows], "company": who["company_name"]}
+    return {"projects": _visible_projects(con, who["company_id"], who["role"]),
+            "company": who["company_name"]}
 
 
 @app.get("/bench")
@@ -538,13 +595,40 @@ def bench() -> dict:
 
 
 @app.get("/log")
-def log(limit: int = 20, conflux_session: str | None = Cookie(default=None)) -> dict:
-    who = _principal(conflux_session, None)
+def log(limit: int = Query(20, ge=1, le=100),
+        preview_role: str | None = Query(None, max_length=40),
+        conflux_session: str | None = Cookie(default=None)) -> dict:
+    """Search history. Your own questions only; an admin sees the workspace's.
+
+    History stores answers, so it is held to the same rule as the records the
+    answers came from. It never returns another person's question or value to a
+    viewer, and the public demo has no shared history at all.
+    """
+    who = _principal(conflux_session, None, preview_role)
     con = connect()
-    rows = con.execute(
-        "SELECT * FROM query_log WHERE company_id=? ORDER BY id DESC LIMIT ?",
-        (who["company_id"], limit))
-    return {"entries": [dict(r) for r in rows]}
+    if who["auth"] != "session":
+        return {"entries": [], "note": "sign in to keep a search history"}
+    admin_view = who["app_role"] == "admin" and not who.get("preview_as")
+    if admin_view:
+        rows = con.execute(
+            "SELECT * FROM query_log WHERE company_id=? ORDER BY id DESC LIMIT ?",
+            (who["company_id"], limit)).fetchall()
+    else:
+        rows = con.execute(
+            "SELECT * FROM query_log WHERE company_id=? AND user_id=? "
+            "ORDER BY id DESC LIMIT ?",
+            (who["company_id"], who["user_id"], limit)).fetchall()
+    entries = []
+    for r in rows:
+        e = dict(r)
+        e.pop("withheld", None)            # audit-only, never sent to a client
+        if not admin_view and e.get("role") != who["role"]:
+            # asked under a wider role earlier (admin preview): keep the question,
+            # drop the answer so history cannot widen today's view
+            e["value"] = None
+            e["citations"] = "[]"
+        entries.append(e)
+    return {"entries": entries}
 
 
 @app.get("/cost")
@@ -562,12 +646,17 @@ def questions() -> dict:
 @app.get("/projects/{project_id}")
 def project(project_id: str, role: str = "Staff",
             as_of: str | None = None,
+            preview_role: str | None = Query(None, max_length=40),
             conflux_session: str | None = Cookie(default=None)) -> dict:
     """One project, its records and its decision history, access-filtered."""
     from .answers import project_detail
 
     con = connect()
-    who = _principal(conflux_session, role)
+    who = _principal(conflux_session, role, preview_role)
+    _scoped_project(con, who, project_id)
+    if project_id not in {p["project_id"] for p in
+                          _visible_projects(con, who["company_id"], who["role"])}:
+        raise HTTPException(404, "no such project in this workspace")
     got = project_detail(con, project_id, who["role"], who["company_id"], as_of)
     if not got.get("ok"):
         raise HTTPException(404, "no such project in this workspace")
@@ -576,9 +665,11 @@ def project(project_id: str, role: str = "Staff",
 
 @app.get("/timeline/{project_id}")
 def timeline(project_id: str, role: str = "Staff", as_of: str | None = None,
+             preview_role: str | None = Query(None, max_length=40),
              conflux_session: str | None = Cookie(default=None)) -> dict:
-    who = _principal(conflux_session, role)
+    who = _principal(conflux_session, role, preview_role)
     con = connect()
+    _scoped_project(con, who, project_id)
     ans = answer_question(con, f"when did it change for {project_id}", who["role"],
                           as_of=as_of, project_id=project_id,
                           company_id=who["company_id"])
