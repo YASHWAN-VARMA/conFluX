@@ -40,8 +40,12 @@ fi
 echo "→ tunnel"
 echo "  permanent URL: https://amuser-eggbeater-evident.ngrok-free.dev"
 echo "  (keep this terminal open; Ctrl-C stops the tunnel)"
+# Dial the IPv4 literal, never "localhost": on macOS that resolves to ::1 first,
+# uvicorn listens on 127.0.0.1 only, and ngrok then reports "failed to open
+# private leg" on roughly half its attempts — a tunnel that works intermittently.
+UPSTREAM="http://127.0.0.1:$PORT"
 if command -v caffeinate >/dev/null 2>&1; then
   # stop the laptop sleeping on us mid-demo
-  exec caffeinate -s ngrok http "$PORT" --log=stdout --log-level=warn
+  exec caffeinate -s ngrok http "$UPSTREAM" --log=stdout --log-level=warn
 fi
-exec ngrok http "$PORT" --log=stdout --log-level=warn
+exec ngrok http "$UPSTREAM" --log=stdout --log-level=warn

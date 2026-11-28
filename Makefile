@@ -49,6 +49,9 @@ ui:              ## build the React interface into web/dist
 dev:             ## interface dev server with hot reload (:5173) — needs `make serve` too
 	cd web && npm run dev
 
+keep-public:      ## keep the public URL alive (restarts app/tunnel when it drops)
+	./scripts/keep-public.sh
+
 public:          ## serve on a permanent public URL (needs `ngrok config add-authtoken` once)
 	./scripts/public.sh
 
