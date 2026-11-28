@@ -1,28 +1,33 @@
 import { asOfLabel } from "../lib/format";
 import { useState } from "react";
 import { ApiError, ask } from "../api";
-import type { Answer } from "../types";
+import type { Answer, Role } from "../types";
 import { isUnavailable } from "../lib/format";
 import AnswerCard from "./AnswerCard";
 import EvidenceList from "./EvidenceList";
 import RejectedEvidence from "./RejectedEvidence";
 
 const SAMPLE = "Our approved release window for Atlas checkout is Friday 18:00.";
+const CHECK_PREFIX = "I'm about to write: ";
+const MAX_STATEMENT_LENGTH = 500 - CHECK_PREFIX.length;
 
-export default function DraftGuard({ asOf }: { asOf: string }) {
+export default function DraftGuard({ asOf, preview }: { asOf: string; preview: Role | null }) {
   const [text, setText] = useState(SAMPLE);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [answer, setAnswer] = useState<Answer | null>(null);
+  const [result, setResult] = useState<{ answer: Answer; asOf: string; text: string } | null>(null);
+  const answer = result?.asOf === asOf && result.text === text ? result.answer : null;
+  const evaluated = answer?.check?.result === "agrees" || answer?.check?.result === "contradicts";
 
   const run = async () => {
     if (text.trim().length < 4) return;
     setBusy(true);
     setError(null);
+    setResult(null);
     try {
-      setAnswer(await ask(text.trim(), asOf));
+      const answer = await ask(CHECK_PREFIX + text.trim(), asOf, preview);
+      setResult({ answer, asOf, text });
     } catch (e) {
-      setAnswer(null);
       setError(e instanceof ApiError ? e.message : "The check failed.");
     } finally {
       setBusy(false);
@@ -39,6 +44,7 @@ export default function DraftGuard({ asOf }: { asOf: string }) {
       </p>
       <textarea
         className="guard-input" rows={3} value={text} aria-label="Statement to check"
+        maxLength={MAX_STATEMENT_LENGTH}
         onChange={(e) => setText(e.target.value)}
       />
       <div className="row">
@@ -52,8 +58,12 @@ export default function DraftGuard({ asOf }: { asOf: string }) {
       {error && <div className="banner error" role="alert"><span>{error}</span></div>}
       {answer && (
         <div className="guard-result">
-          <AnswerCard answer={answer} />
-          {!isUnavailable(answer) && (
+          {evaluated || isUnavailable(answer) ? <AnswerCard answer={answer} /> : (
+            <p className="neutral-text" role="status">
+              Couldn’t verify the statement. Include the project, attribute and claimed value.
+            </p>
+          )}
+          {evaluated && (
             <>
               <EvidenceList answer={answer} />
               <RejectedEvidence answer={answer} />
