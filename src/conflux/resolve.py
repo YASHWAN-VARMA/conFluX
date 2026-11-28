@@ -32,7 +32,8 @@ def _projects(con: sqlite3.Connection) -> dict[str, str]:
 
 
 def parse_intent(con: sqlite3.Connection, question: str,
-                 default_as_of: str | None) -> dict[str, Any]:
+                 default_as_of: str | None,
+                 company_id: str = "demo") -> dict[str, Any]:
     """Rule-based intent.
 
     Projects are matched on their spoken name ("Atlas checkout") and on the
@@ -41,7 +42,8 @@ def parse_intent(con: sqlite3.Connection, question: str,
     """
     q = " ".join(question.lower().split())
 
-    rows = con.execute("SELECT project_id, project_name FROM project").fetchall()
+    rows = con.execute("SELECT project_id, project_name FROM project "
+                       "WHERE company_id=?", (company_id,)).fetchall()
     names = [(r["project_name"].lower(), r["project_id"]) for r in rows]
 
     project_id = None
@@ -61,7 +63,8 @@ def parse_intent(con: sqlite3.Connection, question: str,
                 break
 
     attrs = [r["attribute"] for r in con.execute(
-        "SELECT DISTINCT attribute FROM claim WHERE attribute IS NOT NULL")]
+        "SELECT DISTINCT attribute FROM claim WHERE attribute IS NOT NULL "
+        "AND company_id=?", (company_id,))]
     attribute = next((a for a in sorted(attrs, key=len, reverse=True) if a in q), None)
 
     as_of = default_as_of
@@ -79,7 +82,8 @@ def parse_intent(con: sqlite3.Connection, question: str,
             if as_of:
                 break
     if as_of is None:
-        as_of = con.execute("SELECT MAX(ts) AS m FROM record").fetchone()["m"]
+        as_of = con.execute("SELECT MAX(ts) AS m FROM record WHERE company_id=?",
+                            (company_id,)).fetchone()["m"]
 
     return {
         "project_id": project_id,
@@ -102,8 +106,8 @@ def _rec(con: sqlite3.Connection, record_id: str) -> sqlite3.Row | None:
 
 def resolve(con: sqlite3.Connection, question: str, role: str,
             as_of: str | None = None, project_id: str | None = None,
-            attribute: str | None = None) -> Answer:
-    intent = parse_intent(con, question, as_of)
+            attribute: str | None = None, company_id: str = "demo") -> Answer:
+    intent = parse_intent(con, question, as_of, company_id)
     if project_id:
         intent["project_id"] = project_id
     if attribute:

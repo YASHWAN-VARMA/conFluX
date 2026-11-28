@@ -8,11 +8,30 @@ is the contract other members code against.
 
 ---
 
+## Tenant tables
+
+| Table | Purpose |
+|---|---|
+| `company` | `company_id`, `name`, `slug` (**the id prefix**), `created_at`, `is_demo` |
+| `app_user` | `email` (unique), `password_hash` (scrypt), `role` ∈ `admin manager staff external`, `company_id` |
+| `session` | `token_hash` (sha256 — the cookie value is never stored), `user_id`, `expires_at` |
+| `upload` | one row per upload attempt: `filename`, `sha256`, `status`, `report_json` |
+
+**Isolation rule.** Every tenant owns its identifiers. A company with slug `acme`
+stores records as `acme-D003` and projects as `acme-P001`. Because all downstream
+queries filter by `project_id` / `record_id`, a query can never cross tenants —
+isolation is a property of the data, not of remembering a `WHERE` clause.
+The `demo` tenant has an **empty prefix**, so the organiser's corpus keeps its
+original ids and the benchmark is unchanged.
+
+`company_id` is also carried on `record`, `claim`, `project`, `person` and
+`query_log` so admin queries ("everything this tenant owns") stay cheap.
+
 ## `record` — one row per organisational artefact (670 rows)
 
 | Column | Type | Notes |
 |---|---|---|
-| `record_id` | TEXT PK | `D###` document, `M###` message, `T###` task, `N###` meeting |
+| `record_id` | TEXT PK | `D###` document, `M###` message, `T###` task, `N###` meeting — prefixed with the company slug for non-demo tenants |
 | `kind` | TEXT | `document` · `message` · `task` · `meeting` |
 | `project_id` | TEXT | `P001`…`P020` |
 | `ts` | TEXT | ISO-8601, normalised on ingest |

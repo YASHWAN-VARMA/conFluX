@@ -327,7 +327,9 @@ def _search(con, intent, role, question) -> Answer:
         return _empty(question, intent, role,
                       "Which attribute should I compare across projects?")
     q = question.lower()
-    projects = con.execute("SELECT project_id, project_name FROM project").fetchall()
+    company_id = intent.extras.get("company_id", "demo")
+    projects = con.execute("SELECT project_id, project_name FROM project "
+                           "WHERE company_id=?", (company_id,)).fetchall()
     rows = []
     for p in projects:
         head = _head(_visible_claims(con, p["project_id"], role, intent.as_of))
@@ -418,8 +420,9 @@ HANDLERS: dict[str, Callable[..., Answer]] = {
 
 def answer_question(con: sqlite3.Connection, question: str, role: str,
                     as_of: str | None = None, project_id: str | None = None,
-                    attribute: str | None = None) -> Answer:
-    intent = parse(con, question, as_of)
+                    attribute: str | None = None,
+                    company_id: str = "demo") -> Answer:
+    intent = parse(con, question, as_of, company_id)
     if project_id:
         intent.project_id = project_id
     if attribute:

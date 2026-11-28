@@ -67,14 +67,16 @@ CHECK_PATTERNS = [
 ]
 
 
-def _projects(con: sqlite3.Connection) -> list[tuple[str, str]]:
+def _projects(con: sqlite3.Connection, company_id: str = "demo") -> list[tuple[str, str]]:
     return [(r["project_name"].lower(), r["project_id"]) for r in
-            con.execute("SELECT project_id, project_name FROM project")]
+            con.execute("SELECT project_id, project_name FROM project WHERE company_id=?",
+                        (company_id,))]
 
 
-def _attributes(con: sqlite3.Connection) -> list[str]:
+def _attributes(con: sqlite3.Connection, company_id: str = "demo") -> list[str]:
     return [r["attribute"] for r in con.execute(
-        "SELECT DISTINCT attribute FROM claim WHERE attribute IS NOT NULL")]
+        "SELECT DISTINCT attribute FROM claim WHERE attribute IS NOT NULL AND company_id=?",
+        (company_id,))]
 
 
 def parse_when(question: str) -> str | None:
@@ -96,25 +98,28 @@ def parse_when(question: str) -> str | None:
     return None
 
 
-def extract_project(con: sqlite3.Connection, question: str) -> str | None:
+def extract_project(con: sqlite3.Connection, question: str,
+                    company_id: str = "demo") -> str | None:
     q = question.lower()
-    for name, pid in sorted(_projects(con), key=lambda x: len(x[0]), reverse=True):
+    for name, pid in sorted(_projects(con, company_id), key=lambda x: len(x[0]), reverse=True):
         if name in q:
             return pid
-    for name, pid in _projects(con):
+    for name, pid in _projects(con, company_id):
         if name.split()[0] in q:
             return pid
     m = re.search(r"\b(p\d{3})\b", q)
     return m.group(1).upper() if m else None
 
 
-def extract_attribute(con: sqlite3.Connection, question: str) -> str | None:
+def extract_attribute(con: sqlite3.Connection, question: str,
+                      company_id: str = "demo") -> str | None:
     q = question.lower()
-    return next((a for a in sorted(_attributes(con), key=len, reverse=True) if a in q), None)
+    return next((a for a in sorted(_attributes(con, company_id), key=len, reverse=True)
+                 if a in q), None)
 
 
 def parse(con: sqlite3.Connection, question: str,
-          default_as_of: str | None = None) -> Intent:
+          default_as_of: str | None = None, company_id: str = "demo") -> Intent:
     q = " ".join(question.lower().split())
 
     kind = "current"
@@ -128,14 +133,17 @@ def parse(con: sqlite3.Connection, question: str,
 
     intent = Intent(
         kind=kind,
-        project_id=extract_project(con, question),
-        attribute=extract_attribute(con, question),
+        project_id=extract_project(con, question, company_id),
+        attribute=extract_attribute(con, question, company_id),
         as_of=parse_when(question) or default_as_of,
         statement=question if kind == "check" else None,
+        extras={"company_id": company_id},
     )
 
     if intent.as_of is None:
-        intent.as_of = con.execute("SELECT MAX(ts) AS m FROM record").fetchone()["m"]
+        intent.as_of = con.execute(
+            "SELECT MAX(ts) AS m FROM record WHERE company_id=?", (company_id,)
+        ).fetchone()["m"]
 
     if kind == "check":
         intent.claimed_value = _claimed_value(question, intent.attribute)

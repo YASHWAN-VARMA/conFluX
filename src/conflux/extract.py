@@ -133,15 +133,75 @@ def extract_all(records: list[Record]) -> tuple[list[Claim], dict]:
     return claims, report
 
 
-def persist(con: sqlite3.Connection, claims: list[Claim]) -> None:
-    con.execute("DELETE FROM claim")
+def persist(con: sqlite3.Connection, claims: list[Claim],
+            company_id: str = "demo") -> None:
+    con.execute("DELETE FROM claim WHERE company_id=?", (company_id,))
     con.executemany(
-        """INSERT INTO claim (claim_id, record_id, project_id, attribute, value, status,
-                              ts, visibility, reason, replaced_value, alternative,
-                              confidence, extractor, authority)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-        [(c.claim_id, c.record_id, c.project_id, c.attribute, c.value, c.status, c.ts,
-          c.visibility, c.reason, c.replaced_value, c.alternative, c.confidence,
-          c.extractor, AUTHORITY.get(c.status, 0)) for c in claims],
+        """INSERT INTO claim (claim_id, company_id, record_id, project_id, attribute,
+                              value, status, ts, visibility, reason, replaced_value,
+                              alternative, confidence, extractor, authority)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+        [(c.claim_id, company_id, c.record_id, c.project_id, c.attribute, c.value,
+          c.status, c.ts, c.visibility, c.reason, c.replaced_value, c.alternative,
+          c.confidence, c.extractor, AUTHORITY.get(c.status, 0)) for c in claims],
     )
     con.commit()
+
+
+# ─────────────────────────────────────────── model fallback (ingest time only)
+LLM_SYSTEM = """You read ONE organisational record and return the decisions it states.
+
+Return JSON exactly like:
+{"claims": [{"attribute": "release window", "value": "Tuesday 10:00",
+            "reason": "why it changed, or null", "quote": "the exact sentence"}]}
+
+Rules:
+- "quote" MUST be an exact substring of the TEXT you are given. Never paraphrase it.
+- "attribute" is a short lowercase noun phrase naming what the value is about.
+- Do not report opinions, questions or plans. Only statements of what was decided,
+  agreed or is in force.
+- If the text states no decision, return {"claims": []}.
+"""
+
+
+def extract_with_llm(record: Record) -> list[Claim] | None:
+    """Claims from prose the patterns could not parse. None means 'needs review'.
+
+    The model chooses the attribute and the value only. The **status** is copied
+    from the record, never from the model — authority stays a column.
+    """
+    from .llm import CLIENT, LLMUnavailable
+
+    text = " ".join((record.body or "").split())
+    if len(text) < 20:
+        return None
+    payload = (f"PROJECT: {record.project_id}\nKIND: {record.kind}\n"
+               f"TITLE: {record.title}\nTEXT: {text[:4000]}")
+    try:
+        raw = CLIENT.complete_json(LLM_SYSTEM, payload)
+    except LLMUnavailable:
+        return None
+    except Exception:                                    # noqa: BLE001
+        return None
+
+    out: list[Claim] = []
+    for i, item in enumerate((raw.get("claims") or [])[:5]):
+        value = _norm_value(item.get("value"))
+        quote = (item.get("quote") or "").strip()
+        # anti-hallucination gate: the supporting sentence must exist verbatim
+        if not value or not quote or quote[:40] not in text:
+            continue
+        out.append(Claim(
+            claim_id=f"C-{record.record_id}-{i}",
+            record_id=record.record_id,
+            project_id=record.project_id,
+            attribute=_norm_attr(item.get("attribute")),
+            value=value,
+            status=record.status,          # ← never the model's opinion
+            ts=record.ts,
+            visibility=record.visibility,
+            reason=_norm_value(item.get("reason")),
+            confidence=0.6,
+            extractor="llm",
+        ))
+    return out or None

@@ -100,7 +100,22 @@ differently from "not found" is an oracle that confirms a record exists.
 | `api.py` | HTTP surface + serves the built UI at `/ui` |
 | `samples.py` | curated real questions for the UI chips and the demo |
 
-## 6. Known gaps
+## 6. Tenancy and identity
+
+One SQLite file holds every tenant. Identity is a `conflux_session` cookie whose
+SHA-256 is the primary key of `session`; the cookie value itself is never stored.
+Passwords are scrypt hashes.
+
+`auth.VIEWER_ROLE` maps the five app roles onto the three access roles the corpus
+defines: `admin`/`manager` → `Manager`, `staff` → `Staff`, `external` → `External`.
+
+Uploading a workbook goes through `pipeline.ingest_workbook`, which validates the
+sheets, replaces **only that tenant's** rows, extracts claims with the rules, and
+falls back to the model for documents the rules could not parse — each model
+claim gated on its quote appearing verbatim in the source. A spend guard in
+`llm.py` stops all model calls once `LLM_BUDGET_USD` is reached.
+
+## 7. Known gaps
 
 - Only the 14 shipped practice queries are labelled; the jury's 16 unseen ones are unknown.
 - Extraction patterns are tuned to this corpus's sentences. The LLM extraction

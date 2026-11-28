@@ -5,6 +5,64 @@ consumer) and Senior 2 (the resolver), documented here, **then** implemented.
 
 Base: `http://127.0.0.1:8000` · interactive docs at `/docs` · UI at `/ui/`
 
+## Two ways in
+
+| Path | Who | Company | Role |
+|---|---|---|---|
+| **public demo** — no cookie | judges, anyone | `demo` (seeded) | the `role` in the request body |
+| **session** — `conflux_session` cookie | signed-in users | from the session | from the session; **the body's `role` is ignored** |
+
+The demo tenant is read-only over HTTP: `/ask` works, `/uploads` does not.
+Every tenant owns its identifiers — a company with slug `acme` stores `acme-P001`,
+`acme-D003` — so no query can reach another tenant's rows.
+
+---
+
+## Auth
+
+### `POST /auth/signup`
+`{"company_name","name","email","password"}` → creates the company and its
+**admin**, sets the session cookie. `400` on a duplicate email or a weak password.
+
+### `POST /auth/login`
+`{"email","password"}` → sets the session cookie. `401` on bad credentials.
+
+### `POST /auth/logout` · `GET /auth/me`
+`/auth/me` returns `{authenticated, user, company, team[]}`; without a session it
+returns `{authenticated:false, demo:true}` so the UI can show the demo banner.
+
+### `POST /auth/invite` *(admin only)*
+`{"email","name","password","role"}` — role is `admin|manager|staff|external`.
+`403` if the caller is not an admin of that company.
+
+## Upload
+
+### `POST /uploads` *(session, admin or manager)*
+`multipart/form-data` with `file` = one `.xlsx` workbook with the sheets
+`People, Projects, Documents, Messages, Tasks, Meetings`.
+**Replaces that company's data.** Never touches another tenant.
+
+```json
+{"upload_id":"up_36e005eee2","filename":"PS01_Missing_Context.xlsx","status":"ok",
+ "report":{"records":670,"projects":20,"people":30,"claims":240,
+           "claims_by_rule":240,"claims_by_model":0,"model_calls":0,
+           "coverage":{"documents":100,"documents_with_claim":100,"percent":100.0},
+           "needs_review":[],"needs_review_count":0,"warnings":[]}}
+```
+
+`status` is `ok | partial | failed`. `partial` means some documents produced no
+claim; they stay stored and citable but will not answer questions until reviewed.
+`400` carries a human-readable reason (wrong sheets, unreadable file, prefix clash).
+
+### `GET /uploads` — upload history for the session's company.
+
+## Cost
+
+### `GET /cost`
+`{"usd":0.0,"calls":0,"remaining_usd":0.4,"budget_usd":0.4}` — the model spend
+guard. The demo answers on templates, so this stays flat unless someone runs
+`narrate` or an upload needs the model fallback.
+
 There is no `/api` prefix. The frontend is same-origin when served by the API, and
 `web/vite.config.ts` proxies these paths in dev.
 
@@ -59,7 +117,9 @@ Response `200` — the `Answer` object (mirrored in `web/src/types.ts`):
   "ask_whom": [{"person_id": "U001", "name": "Staff 01", "role": "Manager",
                 "team": "Product", "why": "authored the decision records for this project"}],
   "latency_ms": 3,
-  "cached": false
+  "cached": false,
+  "principal": {"auth": "demo", "role": "Staff",
+                "company": "Atlas (demo workspace)", "app_role": null}
 }
 ```
 

@@ -1,35 +1,66 @@
-"""HTTP API. Small on purpose — the interface is the answer object, not a chat box.
+"""HTTP API.
 
-    POST /ask    {"question": "...", "role": "Staff", "as_of": "2026-08-12"}
-    GET  /health, /projects, /bench, /log
+Two ways in, on purpose:
+
+* **public demo** — no account. `/ask` uses the seeded `demo` tenant and the role
+  the caller asks for. This is the path a judge uses; it must never be blocked.
+* **signed in** — `/auth/signup` creates a company and its admin, `/auth/login`
+  starts a session. When a session exists, the company *and* the role come from
+  the session and the request body is ignored (no privilege escalation).
+
+The UI is same-origin (served at `/ui`), so cookies work without CORS gymnastics.
 """
 from __future__ import annotations
 
 import json
-from datetime import datetime
+from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+from fastapi import Cookie, FastAPI, File, HTTPException, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
+from . import auth
 from . import bench as bench_mod
+from .answers import answer_question
 from .cli import log_query
-from pathlib import Path
-
 from .config import DB_PATH, LLM, ROOT
 from .ingest import connect
+from . import pipeline
 from .nlu import narrate
-from .answers import answer_question
 from .samples import GROUPS
 
-app = FastAPI(title="conFluX",
-              description="Authoritative organisational answers with evidence, "
-                          "as-of time and access control.",
-              version="1.0.0")
+app = FastAPI(
+    title="conFluX",
+    description="Authoritative organisational answers with evidence, as-of time "
+                "and role-based access.",
+    version="1.1.0",
+)
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"],
                    allow_headers=["*"])
 
+DEMO = "demo"
 
+
+# ─────────────────────────────────────────────────────────── principal
+def _principal(session: str | None, body_role: str | None) -> dict:
+    """Who is asking, and for which company.
+
+    Signed in → the session decides both. Not signed in → the public demo
+    tenant, with the role the caller selected (that switcher is the demo).
+    """
+    con = connect()
+    if session:
+        s = auth.get_session(con, session)
+        if s:
+            return {"company_id": s["company_id"], "role": s["viewer_role"],
+                    "user_id": s["user_id"], "auth": "session",
+                    "company_name": s["company_name"], "app_role": s["role"]}
+    role = body_role if body_role in ("External", "Staff", "Manager") else "Staff"
+    return {"company_id": DEMO, "role": role, "user_id": None, "auth": "demo",
+            "company_name": "Atlas (demo workspace)", "app_role": None}
+
+
+# ─────────────────────────────────────────────────────────── models
 class AskRequest(BaseModel):
     question: str = Field(min_length=3, max_length=500)
     role: str = Field(default="Staff", pattern="^(External|Staff|Manager)$")
@@ -39,25 +70,155 @@ class AskRequest(BaseModel):
     narrate: bool = False
 
 
-@app.get("/health")
-def health() -> dict:
-    con = connect()
-    return {
-        "ok": True,
-        "records": con.execute("SELECT count(*) FROM record").fetchone()[0],
-        "claims": con.execute("SELECT count(*) FROM claim").fetchone()[0],
-        "model": LLM.model if LLM.usable else "(offline: template mode)",
-        "db": str(DB_PATH.name),
-    }
+class SignupRequest(BaseModel):
+    company_name: str = Field(min_length=2, max_length=80)
+    name: str = Field(min_length=1, max_length=80)
+    email: str = Field(min_length=5, max_length=120)
+    password: str = Field(min_length=8, max_length=200)
 
 
-@app.post("/ask")
-def ask(req: AskRequest) -> dict:
+class LoginRequest(BaseModel):
+    email: str
+    password: str
+
+
+class InviteRequest(BaseModel):
+    email: str
+    name: str
+    password: str = Field(min_length=8)
+    role: str = Field(default="staff", pattern="^(admin|manager|staff|external)$")
+
+
+# ─────────────────────────────────────────────────────────── auth routes
+def _set_cookie(response: Response, token: str) -> None:
+    response.set_cookie(
+        auth.SESSION_COOKIE, token, max_age=auth.SESSION_DAYS * 86400,
+        httponly=True, samesite="lax", secure=False, path="/")
+
+
+@app.post("/auth/signup")
+def signup(req: SignupRequest, response: Response,
+           conflux_session: str | None = Cookie(default=None)) -> dict:
+    """Create a company and its admin account, then sign in."""
     con = connect()
     try:
-        answer = answer_question(con, req.question, req.role, as_of=req.as_of,
-                                 project_id=req.project_id, attribute=req.attribute)
-    except Exception as exc:                              # noqa: BLE001
+        company = auth.create_company(con, req.company_name)
+        user = auth.create_user(con, company["company_id"], req.email, req.name,
+                                req.password, role="admin")
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    con.execute("UPDATE company SET created_by=? WHERE company_id=?",
+                (user["user_id"], company["company_id"]))
+    con.commit()
+    row = con.execute("SELECT * FROM app_user WHERE user_id=?", (user["user_id"],)).fetchone()
+    token = auth.start_session(con, row)
+    _set_cookie(response, token)
+    return {"ok": True, "company": company, "user": user,
+            "session": {"role": "admin", "viewer_role": "Manager"}}
+
+
+@app.post("/auth/login")
+def login(req: LoginRequest, response: Response) -> dict:
+    con = connect()
+    row = auth.authenticate(con, req.email, req.password)
+    if not row:
+        raise HTTPException(401, "wrong email or password")
+    token = auth.start_session(con, row)
+    _set_cookie(response, token)
+    co = auth.company(con, row["company_id"])
+    return {"ok": True, "user": {"user_id": row["user_id"], "email": row["email"],
+                                 "name": row["name"], "role": row["role"]},
+            "company": {"company_id": co["company_id"], "name": co["name"],
+                        "slug": co["slug"]}}
+
+
+@app.post("/auth/logout")
+def logout(response: Response, conflux_session: str | None = Cookie(default=None)) -> dict:
+    if conflux_session:
+        auth.end_session(connect(), conflux_session)
+    response.delete_cookie(auth.SESSION_COOKIE, path="/")
+    return {"ok": True}
+
+
+@app.get("/auth/me")
+def me(conflux_session: str | None = Cookie(default=None)) -> dict:
+    con = connect()
+    s = auth.get_session(con, conflux_session)
+    if not s:
+        return {"authenticated": False, "demo": True,
+                "company": {"company_id": DEMO, "name": "Atlas (demo workspace)"}}
+    users = [dict(r) for r in con.execute(
+        "SELECT user_id,email,name,role FROM app_user WHERE company_id=? ORDER BY created_at",
+        (s["company_id"],))]
+    return {"authenticated": True, "user": s, "company": {
+        "company_id": s["company_id"], "name": s["company_name"], "slug": s["slug"]},
+        "team": users}
+
+
+@app.post("/auth/invite")
+def invite(req: InviteRequest, conflux_session: str | None = Cookie(default=None)) -> dict:
+    """Admin adds a teammate to their own company."""
+    con = connect()
+    s = auth.get_session(con, conflux_session)
+    if not s or s["role"] != "admin":
+        raise HTTPException(403, "only an admin can add teammates")
+    try:
+        user = auth.create_user(con, s["company_id"], req.email, req.name,
+                                req.password, req.role)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return {"ok": True, "user": user}
+
+
+# ─────────────────────────────────────────────────────────── upload
+@app.post("/uploads")
+async def upload_workbook(file: UploadFile = File(...),
+                          conflux_session: str | None = Cookie(default=None)) -> dict:
+    """Upload a workbook into the signed-in company. Replaces that company's data."""
+    con = connect()
+    s = auth.get_session(con, conflux_session)
+    if not s:
+        raise HTTPException(401, "sign in to upload — the demo workspace is read-only")
+    if s["role"] not in ("admin", "manager"):
+        raise HTTPException(403, "only an admin or manager can upload records")
+
+    raw = await file.read()
+    try:
+        _, result = pipeline.store_upload(con, file, s["company_id"],
+                                          s["user_id"], raw)
+    except pipeline.WorkbookError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return result
+
+
+@app.get("/uploads")
+def list_uploads(conflux_session: str | None = Cookie(default=None)) -> dict:
+    con = connect()
+    s = auth.get_session(con, conflux_session)
+    if not s:
+        return {"uploads": [], "note": "sign in to see upload history"}
+    return {"uploads": pipeline.uploads_for(con, s["company_id"])}
+
+
+# ─────────────────────────────────────────────────────────── ask
+@app.post("/ask")
+def ask(req: AskRequest, conflux_session: str | None = Cookie(default=None)) -> dict:
+    who = _principal(conflux_session, req.role)
+    con = connect()
+
+    # a signed-in user may only name a project that belongs to their company
+    if req.project_id and who["auth"] == "session":
+        owned = con.execute(
+            "SELECT 1 FROM project WHERE project_id=? AND company_id=?",
+            (req.project_id, who["company_id"])).fetchone()
+        if not owned:
+            raise HTTPException(403, "that project belongs to another workspace")
+
+    try:
+        answer = answer_question(con, req.question, who["role"], as_of=req.as_of,
+                                 project_id=req.project_id, attribute=req.attribute,
+                                 company_id=who["company_id"])
+    except Exception as exc:                                   # noqa: BLE001
         raise HTTPException(500, f"resolution failed: {exc}") from exc
 
     if req.narrate:
@@ -65,24 +226,45 @@ def ask(req: AskRequest) -> dict:
         if polished:
             answer.text = polished
 
-    log_query(con, answer)
-    return answer.to_dict()
+    log_query(con, answer, company_id=who["company_id"], user_id=who["user_id"])
+    payload = answer.to_dict()
+    payload["principal"] = {"auth": who["auth"], "role": who["role"],
+                            "company": who["company_name"],
+                            "app_role": who["app_role"]}
+    return payload
+
+
+# ─────────────────────────────────────────────────────────── read routes
+@app.get("/health")
+def health(conflux_session: str | None = Cookie(default=None)) -> dict:
+    who = _principal(conflux_session, None)
+    con = connect()
+    row = con.execute("SELECT count(*) FROM record WHERE company_id=?",
+                      (who["company_id"],)).fetchone()[0]
+    claims = con.execute("SELECT count(*) FROM claim WHERE company_id=?",
+                         (who["company_id"],)).fetchone()[0]
+    return {"ok": True, "records": row, "claims": claims,
+            "model": LLM.model if LLM.usable else "(offline: template mode)",
+            "company": who["company_name"], "auth": who["auth"], "db": DB_PATH.name}
 
 
 @app.get("/projects")
-def projects() -> dict:
+def projects(conflux_session: str | None = Cookie(default=None)) -> dict:
+    who = _principal(conflux_session, None)
     con = connect()
     rows = con.execute(
         """SELECT p.project_id, p.project_name,
                   (SELECT count(*) FROM record r WHERE r.project_id=p.project_id) AS records,
                   (SELECT count(*) FROM record r WHERE r.project_id=p.project_id
                      AND r.visibility='Restricted') AS restricted
-           FROM project p ORDER BY p.project_id""").fetchall()
-    return {"projects": [dict(r) for r in rows]}
+           FROM project p WHERE p.company_id=? ORDER BY p.project_id""",
+        (who["company_id"],)).fetchall()
+    return {"projects": [dict(r) for r in rows], "company": who["company_name"]}
 
 
 @app.get("/bench")
 def bench() -> dict:
+    """Always the demo tenant — this is the organiser benchmark, not a tenant view."""
     result = bench_mod.run(connect())
     return {"summary": result["summary"],
             "rows": [{"query_id": r["query_id"], "role": r["role"],
@@ -92,29 +274,40 @@ def bench() -> dict:
 
 
 @app.get("/log")
-def log(limit: int = 20) -> dict:
+def log(limit: int = 20, conflux_session: str | None = Cookie(default=None)) -> dict:
+    who = _principal(conflux_session, None)
     con = connect()
-    rows = con.execute("SELECT * FROM query_log ORDER BY id DESC LIMIT ?", (limit,))
+    rows = con.execute(
+        "SELECT * FROM query_log WHERE company_id=? ORDER BY id DESC LIMIT ?",
+        (who["company_id"], limit))
     return {"entries": [dict(r) for r in rows]}
+
+
+@app.get("/cost")
+def cost() -> dict:
+    """How much model budget is left. The demo runs on templates, so this stays flat."""
+    from .llm import spend
+    return spend()
 
 
 @app.get("/questions")
 def questions() -> dict:
-    """Curated real questions, grouped by what the person is trying to do."""
     return {"groups": GROUPS}
 
 
 @app.get("/timeline/{project_id}")
-def timeline(project_id: str, role: str = "Staff", as_of: str | None = None) -> dict:
+def timeline(project_id: str, role: str = "Staff", as_of: str | None = None,
+             conflux_session: str | None = Cookie(default=None)) -> dict:
+    who = _principal(conflux_session, role)
     con = connect()
-    from .answers import answer_question as aq
-    ans = aq(con, f"when did it change for {project_id}", role, as_of=as_of,
-             project_id=project_id)
+    ans = answer_question(con, f"when did it change for {project_id}", who["role"],
+                          as_of=as_of, project_id=project_id,
+                          company_id=who["company_id"])
     return {"project_id": project_id, "verdict": str(ans.verdict),
             "timeline": ans.timeline, "text": ans.text}
 
 
-# ── built UI, if `npm run build` has been run ────────────────────────────────
+# ─────────────────────────────────────────────────────────── static UI
 _DIST = ROOT / "web" / "dist"
 if _DIST.exists():
     from fastapi.staticfiles import StaticFiles
@@ -126,8 +319,8 @@ def index():
     if _DIST.exists():
         from fastapi.responses import RedirectResponse
         return RedirectResponse("/ui/")
-    return {"service": "conFlux",
+    return {"service": "conflux",
             "docs": "/docs",
-            "ui": "run `npm run build` in web/ to serve the interface at /ui",
+            "ui": "run `make ui` to build the interface at /ui",
             "try": "POST /ask {'question': 'What is the current approved release "
                     "window for Atlas checkout, and why did it change?', 'role': 'Staff'}"}

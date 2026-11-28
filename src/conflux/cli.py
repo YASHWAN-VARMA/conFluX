@@ -17,8 +17,7 @@ from datetime import datetime
 
 from . import bench as bench_mod
 from .config import DB_PATH, LLM, ROOT
-from .extract import extract_all, persist
-from .ingest import build_db, connect, load_records
+from .ingest import build_db, connect
 from .schema import Answer
 
 
@@ -59,14 +58,16 @@ def render(answer: Answer) -> str:
     return "\n".join(out)
 
 
-def log_query(con: sqlite3.Connection, ans: Answer) -> None:
+def log_query(con: sqlite3.Connection, ans: Answer,
+              company_id: str = "demo", user_id: str | None = None) -> None:
     con.execute(
-        """INSERT INTO query_log (at, role, question, project_id, attribute, verdict,
-                                  value, citations, withheld, parser, latency_ms)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
-        (datetime.now().replace(microsecond=0).isoformat(), ans.role, ans.question,
-         ans.project_id, ans.attribute, str(ans.verdict), ans.value,
-         json.dumps(ans.evidence_ids), json.dumps(ans.withheld or {}),
+        """INSERT INTO query_log (at, company_id, user_id, role, question, project_id,
+                                  attribute, verdict, value, citations, withheld,
+                                  parser, latency_ms)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+        (datetime.now().replace(microsecond=0).isoformat(), company_id, user_id,
+         ans.role, ans.question, ans.project_id, ans.attribute, str(ans.verdict),
+         ans.value, json.dumps(ans.evidence_ids), json.dumps(ans.withheld or {}),
          ans.intent.get("parser"), ans.latency_ms))
     con.commit()
 
@@ -77,12 +78,9 @@ def cmd_ingest(args: argparse.Namespace) -> int:
     print("index built")
     for k, v in meta.items():
         print(f"  {k:<18} {v}")
-    con = connect()
-    claims, rep = extract_all(load_records())
-    persist(con, claims)
-    print("\nclaims extracted")
-    for k, v in rep.items():
-        print(f"  {k:<26} {v}")
+    print("\nclaims")
+    for k in ("claims", "rule_coverage_pct", "documents_with_claim", "attributes"):
+        print(f"  {k:<22} {meta.get(k)}")
     return 0
 
 
