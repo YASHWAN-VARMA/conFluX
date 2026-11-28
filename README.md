@@ -236,7 +236,7 @@ bench/keys.json  hand-written expectations for the 14 practice queries
 ## Security
 
 - The API key lives only in `.env` (mode `600`, git-ignored). It is read once and never printed —
-  `make check` shows `AQ.Ab8…LtlA (53 chars)`.
+  `make check` prints the key masked to `••••••••` plus its length.
 - `tests/test_secrets.py` fails the build if a key-shaped string appears anywhere outside `.env`,
   if `.env` is not ignored, or if its permissions widen.
 - The repo contains no other secrets: no tokens, no cookies, no personal data. The corpus is the
