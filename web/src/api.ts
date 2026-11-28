@@ -46,9 +46,8 @@ async function json<T>(path: string, init?: RequestInit): Promise<T> {
 
 /* ── reading ─────────────────────────────────────────────────────────────── */
 /**
- * The role is never chosen here: the server derives it from the session, and the
- * public demo runs read-only as Staff. `previewRole` is honoured only for an
- * admin session and is ignored for everyone else.
+ * The server derives the role from the session. Only admins may preview other
+ * roles in their workspace. Signed-out role selection is limited to demo data.
  */
 export const ask = (question: string, asOf: string, previewRole?: Role | null, narrate = false) =>
   json<Answer>("/ask", {
@@ -78,13 +77,13 @@ export const getTrace = (question: string, asOf: string, preview?: Role | null) 
   json<import("./types").TraceData>(
     `/trace?question=${encodeURIComponent(question)}&as_of=${encodeURIComponent(asOf.includes("T") ? asOf : `${asOf}T09:00:00`)}${pv(preview, false)}`);
 export const getCost = () => json<Cost>("/cost");
-export const getProject = (projectId: string, asOf: string) =>
+export const getProject = (projectId: string, asOf: string, preview?: Role | null) =>
   json<import("./types").ProjectDetail>(
-    `/projects/${encodeURIComponent(projectId)}?as_of=${encodeURIComponent(`${asOf}T23:59:59`)}`);
+    `/projects/${encodeURIComponent(projectId)}?as_of=${encodeURIComponent(`${asOf}T23:59:59`)}${pv(preview, false)}`);
 
-export const getTimeline = (projectId: string, asOf: string) =>
+export const getTimeline = (projectId: string, asOf: string, preview?: Role | null) =>
   json<TimelineResponse>(
-    `/timeline/${encodeURIComponent(projectId)}?as_of=${encodeURIComponent(`${asOf}T09:00:00`)}`,
+    `/timeline/${encodeURIComponent(projectId)}?as_of=${encodeURIComponent(`${asOf}T09:00:00`)}${pv(preview, false)}`,
   );
 
 /* ── session ─────────────────────────────────────────────────────────────── */
