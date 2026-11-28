@@ -231,14 +231,25 @@ class ResetRequest(BaseModel):
 
 
 # ─────────────────────────────────────────────────────────── auth routes
-def _set_cookie(response: Response, token: str) -> None:
+def _set_cookie(response: Response, token: str,
+                request: Request | None = None) -> None:
+    """Session cookie.
+
+    Secure whenever the request arrived over TLS. The public deployment is HTTPS
+    (ngrok), so a plain-http cookie would be the one weak link in an otherwise
+    HttpOnly + SameSite=Lax cookie; local development over http keeps working
+    because the flag follows the scheme rather than being hard-coded.
+    """
+    https = bool(request is not None and (
+        request.url.scheme == "https"
+        or request.headers.get("x-forwarded-proto", "").lower() == "https"))
     response.set_cookie(
         auth.SESSION_COOKIE, token, max_age=auth.SESSION_DAYS * 86400,
-        httponly=True, samesite="lax", secure=False, path="/")
+        httponly=True, samesite="lax", secure=https, path="/")
 
 
 @app.post("/auth/signup")
-def signup(req: SignupRequest, response: Response,
+def signup(req: SignupRequest, response: Response, request: Request,
            conflux_session: str | None = Cookie(default=None)) -> dict:
     """Create a company and its admin account, then sign in."""
     con = connect()
@@ -253,19 +264,19 @@ def signup(req: SignupRequest, response: Response,
     con.commit()
     row = con.execute("SELECT * FROM app_user WHERE user_id=?", (user["user_id"],)).fetchone()
     token = auth.start_session(con, row)
-    _set_cookie(response, token)
+    _set_cookie(response, token, request)
     return {"ok": True, "company": company, "user": user,
             "session": {"role": "admin", "viewer_role": "Manager"}}
 
 
 @app.post("/auth/login")
-def login(req: LoginRequest, response: Response) -> dict:
+def login(req: LoginRequest, response: Response, request: Request) -> dict:
     con = connect()
     row = auth.authenticate(con, req.email, req.password)
     if not row:
         raise HTTPException(401, "wrong email or password")
     token = auth.start_session(con, row)
-    _set_cookie(response, token)
+    _set_cookie(response, token, request)
     co = auth.company(con, row["company_id"])
     return {"ok": True, "user": {"user_id": row["user_id"], "email": row["email"],
                                  "name": row["name"], "role": row["role"]},
@@ -328,14 +339,15 @@ def invite_preview(token: str) -> dict:
 
 
 @app.post("/auth/accept-invite")
-def accept_invite(req: AcceptInviteRequest, response: Response) -> dict:
+def accept_invite(req: AcceptInviteRequest, response: Response,
+                  request: Request) -> dict:
     con = connect()
     try:
         user = auth.accept_invite(con, req.token, req.name, req.password)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     row = con.execute("SELECT * FROM app_user WHERE user_id=?", (user["user_id"],)).fetchone()
-    _set_cookie(response, auth.start_session(con, row))
+    _set_cookie(response, auth.start_session(con, row), request)
     return {"ok": True, "user": user}
 
 

@@ -314,6 +314,20 @@ def load_records(path: Path = CORPUS_XLSX, prefix: str = "") -> list[Record]:
 
     p = (lambda x: f"{prefix}{x}") if prefix else (lambda x: x)
     out: list[Record] = []
+    seen: dict[str, int] = {}
+
+    def add(rec: Record) -> None:
+        """Append, keeping the last row with a given id.
+
+        Real workbooks repeat rows — export artefacts, copy-paste, a project
+        listed twice. A repeated id used to reach the database and come back as a
+        500 (UNIQUE constraint), leaving the tenant half-replaced.
+        """
+        if rec.record_id in seen:
+            out[seen[rec.record_id]] = rec
+        else:
+            seen[rec.record_id] = len(out)
+            out.append(rec)
 
     def col(df: pd.DataFrame, key: str, default: str = ""):
         return df[key] if key in df.columns else pd.Series([default] * len(df))
@@ -322,7 +336,7 @@ def load_records(path: Path = CORPUS_XLSX, prefix: str = "") -> list[Record]:
         df = frames["documents"]
         for _, r in df.iterrows():
             sup = _clean(r.get("supersedes"))
-            out.append(Record(
+            add(Record(
                 record_id=p(_clean(r["record_id"])), kind="document",
                 project_id=p(_clean(r["project_id"])),
                 ts=_iso(r.get("ts")), author_id=_clean(r.get("author_id")),
@@ -337,7 +351,7 @@ def load_records(path: Path = CORPUS_XLSX, prefix: str = "") -> list[Record]:
     if "messages" in frames:
         df = frames["messages"]
         for _, r in df.iterrows():
-            out.append(Record(
+            add(Record(
                 record_id=p(_clean(r["record_id"])), kind="message",
                 project_id=p(_clean(r["project_id"])),
                 ts=_iso(r.get("ts")), author_id=_clean(r.get("author_id")),
@@ -352,7 +366,7 @@ def load_records(path: Path = CORPUS_XLSX, prefix: str = "") -> list[Record]:
         df = frames["tasks"]
         for _, r in df.iterrows():
             src = _clean(r.get("source_doc"))
-            out.append(Record(
+            add(Record(
                 record_id=p(_clean(r["record_id"])), kind="task",
                 project_id=p(_clean(r["project_id"])),
                 ts=_iso(r.get("ts")), author_id=_clean(r.get("author_id")),
@@ -367,7 +381,7 @@ def load_records(path: Path = CORPUS_XLSX, prefix: str = "") -> list[Record]:
     if "meetings" in frames:
         df = frames["meetings"]
         for _, r in df.iterrows():
-            out.append(Record(
+            add(Record(
                 record_id=p(_clean(r["record_id"])), kind="meeting",
                 project_id=p(_clean(r["project_id"])),
                 ts=_iso(r.get("ts")), author_id=_clean(r.get("author_id")),
@@ -500,7 +514,7 @@ def insert_tenant_data(con: sqlite3.Connection, xlsx: Path, company_id: str,
     frames, mapping_report = _frames(xlsx)
 
     if "projects" in frames:
-        df = frames["projects"]
+        df = frames["projects"].drop_duplicates(subset=["project_id"], keep="last")
         con.executemany(
             "INSERT INTO project (project_id, company_id, project_name) VALUES (?,?,?)",
             [(f"{prefix}{_clean(r['project_id'])}", company_id,
@@ -508,7 +522,7 @@ def insert_tenant_data(con: sqlite3.Connection, xlsx: Path, company_id: str,
              for _, r in df.iterrows()])
 
     if "people" in frames:
-        df = frames["people"]
+        df = frames["people"].drop_duplicates(subset=["person_id"], keep="last")
         con.executemany(
             "INSERT INTO person (person_id, company_id, name, team, role) VALUES (?,?,?,?,?)",
             [(f"{prefix}{_clean(r['person_id'])}", company_id, _clean(r["name"]),

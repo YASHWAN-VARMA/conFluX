@@ -85,3 +85,37 @@ def test_slugs_are_unique(fresh_db):
     a = auth.create_company(fresh_db, "Same Name")
     b = auth.create_company(fresh_db, "Same Name")
     assert a["slug"] != b["slug"]
+
+
+def test_session_cookie_flags_local_vs_tls():
+    """HttpOnly + SameSite always; Secure only when the request came over TLS.
+
+    Setting Secure unconditionally would break `make serve` over plain http;
+    leaving it off in production leaves the one weak flag on a session cookie.
+    """
+    from fastapi.testclient import TestClient
+    from conflux.api import app
+
+    import uuid
+    from conflux.ingest import connect
+
+    c = TestClient(app)
+    email = f"cookie-{uuid.uuid4().hex[:8]}@t.test"
+    made = c.post("/auth/signup", json={
+        "company_name": f"Cookie {uuid.uuid4().hex[:6]}", "name": "C",
+        "email": email, "password": "password123"})
+    assert made.status_code == 200
+    signup_cookie = made.headers.get("set-cookie", "")
+    assert "HttpOnly" in signup_cookie and "SameSite=lax" in signup_cookie
+    assert "Secure" not in signup_cookie
+
+    plain = c.post("/auth/login", json={"email": email, "password": "password123"})
+    assert plain.status_code == 200
+    plain_cookie = plain.headers.get("set-cookie", "")
+    assert "HttpOnly" in plain_cookie and "SameSite=lax" in plain_cookie
+    assert "Secure" not in plain_cookie
+
+    tls = c.post("/auth/login", json={"email": email, "password": "password123"},
+                 headers={"X-Forwarded-Proto": "https"})
+    assert tls.status_code == 200
+    assert "Secure" in tls.headers.get("set-cookie", "")

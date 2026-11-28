@@ -151,7 +151,10 @@ export default function AppShell({
     if (d) setSelectedAsOf(d);
     if (q) {
       setQuestion(q);
-      void run(q, d ?? "2026-08-12");
+      // no date in the link: use the workspace's own latest record, never a
+      // hard-coded demo date (a workbook starting in October has nothing to
+      // say as of an August morning)
+      void run(q, d ?? "");
       setBooted(true);
       return;
     }

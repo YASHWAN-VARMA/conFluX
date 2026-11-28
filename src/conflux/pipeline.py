@@ -57,6 +57,15 @@ def inspect_workbook(path: Path) -> dict:
                 f"sheet '{info['sheet']}' ({entity}) is missing "
                 f"{', '.join(info['missing_required'])} — skipped")
 
+    # A PS-01 workbook without projects cannot answer anything: every record is
+    # addressed by project, and the resolver works project-first. Accepting one
+    # would silently replace a working workspace with something unusable.
+    if "projects" not in report["sheets"]:
+        raise WorkbookError(
+            "that workbook has no projects sheet, so none of its records could be "
+            "looked up. Expected a sheet of projects (or initiatives) with an id and "
+            "a name; nothing in your workspace was changed.")
+
     counts = {i["sheet"]: i["rows"] for i in report["sheets"].values()}
     if not any(counts.values()):
         raise WorkbookError("the workbook has the right columns but no rows")
@@ -187,6 +196,15 @@ def store_upload(con: sqlite3.Connection, upload, company_id: str,
 
     upload_id = f"up_{uuid.uuid4().hex[:10]}"
     now = datetime.now().replace(microsecond=0).isoformat()
+
+    def record_failure(message: str) -> None:
+        con.execute(
+            "INSERT INTO upload (upload_id,company_id,filename,sha256,uploaded_by,"
+            "created_at,status,report_json) VALUES (?,?,?,?,?,?,?,?)",
+            (upload_id, company_id, name, digest, user_id, now, "failed", message))
+        con.commit()
+        target.unlink(missing_ok=True)
+
     try:
         report = ingest_workbook(con, target, company_id,
                                  slug=_company_slug(con, company_id))
@@ -195,14 +213,13 @@ def store_upload(con: sqlite3.Connection, upload, company_id: str,
         cov = (report.get("coverage") or {}).get("percent", 100)
         status = "ok" if cov >= 60 else "partial"
     except WorkbookError as exc:
-        con.execute(
-            "INSERT INTO upload (upload_id,company_id,filename,sha256,uploaded_by,"
-            "created_at,status,report_json) VALUES (?,?,?,?,?,?,?,?)",
-            (upload_id, company_id, name, digest, user_id, now, "failed",
-             str(exc)))
-        con.commit()
-        target.unlink(missing_ok=True)
+        record_failure(str(exc))
         raise
+    except Exception as exc:                      # noqa: BLE001
+        message = (f"that workbook could not be ingested "
+                   f"({type(exc).__name__}: {exc}). Nothing in your workspace was changed.")
+        record_failure(message)
+        raise WorkbookError(message) from exc
 
     con.execute(
         "INSERT INTO upload (upload_id,company_id,filename,sha256,uploaded_by,"
