@@ -58,6 +58,12 @@ export interface Answer {
   check: Record<string, string | null>;
   ask_whom: Person[];
   latency_ms: number;
+  principal?: {
+    auth: "demo" | "session";
+    role: string;
+    company: string;
+    app_role: string | null;
+  };
 }
 
 export interface Suggestion {
@@ -79,3 +85,50 @@ export interface Project {
   records: number;
   restricted: number;
 }
+
+export interface Me {
+  authenticated: boolean;
+  demo?: boolean;
+  user?: {
+    user_id: string; company_id: string; email: string; name: string;
+    role: string; viewer_role: string; company_name?: string; slug?: string;
+  };
+  company: { company_id: string; name: string; slug?: string };
+  team?: { user_id: string; email: string; name: string; role: string }[];
+}
+
+export interface UploadReport {
+  ok?: boolean;
+  records: number;
+  projects: number;
+  people: number;
+  claims: number;
+  claims_by_rule: number;
+  claims_by_model: number;
+  model_calls: number;
+  coverage: { documents: number; documents_with_claim: number; percent: number };
+  needs_review_count: number;
+  needs_review: string[];
+  warnings: string[];
+  attributes?: string[];
+}
+
+export interface UploadResult {
+  upload_id: string;
+  filename: string;
+  status: "ok" | "partial" | "failed";
+  report: UploadReport;
+}
+
+export interface UploadRow {
+  upload_id: string; filename: string; status: string; created_at: string;
+}
+
+export interface Cost {
+  usd: number; calls: number; tokens_in: number; tokens_out: number;
+  remaining_usd: number; budget_usd: number;
+}
+
+/** Tenant ids are namespaced (`acme-D003`). Show the part a human reads. */
+export const shortId = (id: string): string =>
+  id.replace(/^[a-z0-9]*(?:-[a-z0-9]+)*-(?=[DNTPM]\d)/, "");

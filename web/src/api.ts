@@ -1,15 +1,34 @@
-import type { Answer, Project, Role, SuggestionGroup } from "./types";
+import type { Answer, Cost, Me, Project, Role, SuggestionGroup, UploadResult, UploadRow } from "./types";
 
 // Same-origin by default: the bundle is served by the API itself at /ui,
 // and the Vite dev server proxies the same paths to :8000.
 const BASE = (import.meta.env.VITE_API as string) ?? "";
 
 async function json<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${BASE}${path}`, {
-    headers: { "Content-Type": "application/json" },
-    ...init,
-  });
-  if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
+  // JSON by default; a FormData body must keep the browser's own boundary
+  const headers = new Headers(init?.headers);
+  if (init?.body && !(init.body instanceof FormData) && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+  const res = await fetch(`${BASE}${path}`, { credentials: "include", ...init, headers });
+  if (!res.ok) {
+    let detail = `${res.status} ${res.statusText}`;
+    try {
+      const body = await res.json();
+      if (typeof body?.detail === "string") {
+        detail = body.detail;
+      } else if (Array.isArray(body?.detail)) {
+        // FastAPI validation errors: [{loc, msg, type}, …]
+        detail = body.detail
+          .map((d: { loc?: (string | number)[]; msg?: string }) =>
+            `${(d.loc ?? []).slice(-1)[0] ?? ""}: ${d.msg ?? ""}`.trim())
+          .join("; ");
+      }
+    } catch {
+      /* not json */
+    }
+    throw new Error(detail);
+  }
   return (await res.json()) as T;
 }
 
@@ -27,6 +46,35 @@ export const ask = (
 export const getProjects = () => json<{ projects: Project[] }>("/projects");
 export const getSuggestions = () => json<{ groups: SuggestionGroup[] }>("/questions");
 export const getHealth = () =>
-  json<{ ok: boolean; records: number; claims: number; model: string }>("/health");
+  json<{ ok: boolean; records: number; claims: number; model: string; company: string }>(
+    "/health");
 export const getBench = () =>
   json<{ summary: Record<string, number> }>("/bench");
+
+// ── session ────────────────────────────────────────────────────────────────
+export const getMe = () => json<Me>("/auth/me");
+
+export const signup = (body: {
+  company_name: string; name: string; email: string; password: string;
+}) => json<{ ok: boolean; company: { name: string } }>("/auth/signup", {
+  method: "POST", headers: { "Content-Type": "application/json" },
+  body: JSON.stringify(body),
+});
+
+export const login = (email: string, password: string) =>
+  json<{ ok: boolean }>("/auth/login", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email, password }),
+  });
+
+export const logout = () => json<{ ok: boolean }>("/auth/logout", { method: "POST" });
+
+// ── upload ─────────────────────────────────────────────────────────────────
+export async function uploadWorkbook(file: File): Promise<UploadResult> {
+  const form = new FormData();
+  form.append("file", file);
+  return json<UploadResult>("/uploads", { method: "POST", body: form });
+}
+
+export const getUploads = () => json<{ uploads: UploadRow[] }>("/uploads");
+export const getCost = () => json<Cost>("/cost");

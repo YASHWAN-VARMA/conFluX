@@ -1,4 +1,4 @@
-import type { Project, Role } from "../types";
+import { shortId, type Project, type Role } from "../types";
 
 const ACCESS: Record<Role, string> = {
   External: "no records visible",
@@ -34,7 +34,7 @@ export default function Sidebar({
                 onClick={() => onPick(p)}
                 title={hidden ? "No records visible to this role" : "Open this project"}
               >
-                <span className="pid">{p.project_id}</span>
+                <span className="pid" title={p.project_id}>{shortId(p.project_id)}</span>
                 <span className="pname">{p.project_name}</span>
                 {hidden && <span className="lock">restricted</span>}
               </button>

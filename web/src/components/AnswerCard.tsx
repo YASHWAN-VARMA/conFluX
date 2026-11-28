@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { Answer, Citation, Role } from "../types";
+import { shortId, type Answer, type Citation, type Role } from "../types";
 
 const LABEL: Record<string, string> = {
   answer: "APPROVED ANSWER",
@@ -11,7 +11,7 @@ const LABEL: Record<string, string> = {
 function Evidence({ c }: { c: Citation }) {
   return (
     <li className={`evidence ${c.role_in_answer}`}>
-      <span className="rid">{c.record_id}</span>
+      <span className="rid" title={c.record_id}>{shortId(c.record_id)}</span>
       <span className={`st ${c.status.toLowerCase()}`}>{c.status}</span>
       <span className="role">{c.role_in_answer}</span>
       <span className="quote">“{c.quote || "—"}”</span>
@@ -22,9 +22,12 @@ function Evidence({ c }: { c: Citation }) {
 export default function AnswerCard({
   answer,
   onCompare,
+  canCompare = true,
 }: {
   answer: Answer;
   onCompare: (r: Role) => void;
+  /** the role switcher is a demo affordance; signed-in users have a fixed role */
+  canCompare?: boolean;
 }) {
   const [showRejected, setShowRejected] = useState(true);
   const withheldCount = Number(answer.withheld?.records ?? 0);
@@ -46,7 +49,9 @@ export default function AnswerCard({
     <article className={`card ${tone}`}>
       <div className="card-head">
         <span className={`badge ${tone}`}>{badge}</span>
-        {answer.project_id && <span className="meta">{answer.project_id}</span>}
+        {answer.project_id && (
+          <span className="meta" title={answer.project_id}>{shortId(answer.project_id)}</span>
+        )}
         {answer.attribute && <span className="meta">{answer.attribute}</span>}
         <span className="meta grow" />
         <span className="meta">conf {answer.confidence.toFixed(2)}</span>
@@ -121,7 +126,7 @@ export default function AnswerCard({
           <ul className="items">
             {answer.items.map((it, i) => (
               <li key={i}>
-                <span className="rid">{it.record_id ?? it.project}</span>
+                <span className="rid" title={it.record_id ?? undefined}>{it.record_id ? shortId(it.record_id) : it.project}</span>
                 {it.project && it.record_id && <span className="pname">{it.project}</span>}
                 {it.label && <span className="role">{it.label}</span>}
                 <span className="value">{it.value}</span>
@@ -177,12 +182,20 @@ export default function AnswerCard({
       )}
 
       <div className="card-foot">
-        <span className="muted">same question as</span>
-        {(["External", "Staff", "Manager"] as Role[]).map((r) => (
-          <button key={r} className="ghost" onClick={() => onCompare(r)}>
-            {r}
-          </button>
-        ))}
+        {canCompare ? (
+          <>
+            <span className="muted">same question as</span>
+            {(["External", "Staff", "Manager"] as Role[]).map((r) => (
+              <button key={r} className="ghost" onClick={() => onCompare(r)}>
+                {r}
+              </button>
+            ))}
+          </>
+        ) : (
+          <span className="muted">
+            answered as {answer.role} in {answer.principal?.company ?? "your workspace"}
+          </span>
+        )}
         <span className="grow" />
         <span className="muted">parser: {answer.intent.parser}</span>
       </div>
