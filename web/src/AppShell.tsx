@@ -55,6 +55,9 @@ export default function AppShell({
 }) {
   const signedIn = Boolean(me?.authenticated);
   const isAdmin = me?.user?.role === "admin";
+  // admins preview other roles; a signed-out visitor picks a demo role. Both are
+  // checked on the server (the demo role only ever selects among synthetic data).
+  const canPick = isAdmin || !signedIn;
 
   const [view, setView] = useState<View>("search");
   const [asOf, setAsOf] = useState("");        // filled from the workspace's own data
@@ -73,11 +76,12 @@ export default function AppShell({
   const [openProject, setOpenProject] = useState<{ id: string; name: string } | null>(null);
   // admin-only: look at the answer another role would get. Server-enforced.
   const [preview, setPreview] = useState<Role | "">("");
+  const previewRole: Role | null = canPick && preview ? preview : null;
 
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const refreshData = useCallback(async () => {
-    const pv = isAdmin && preview ? preview : null;
+    const pv = previewRole;
     setLoadError(null);
     // Retry transient failures quietly before showing anything: a tunnel or a
     // cold start often needs a second try, and one blip should not blank a demo.
@@ -98,7 +102,7 @@ export default function AppShell({
       }
     }
     setProjectsLoaded(true);
-  }, [isAdmin, preview]);
+  }, [canPick, preview]);
 
   useEffect(() => {
     void refreshData();
@@ -124,14 +128,14 @@ export default function AppShell({
       setError(null);
       setView("search");
       try {
-        setAnswer(await ask(q, d || effectiveAsOf, isAdmin && preview ? preview : null));
+        setAnswer(await ask(q, d || effectiveAsOf, previewRole));
       } catch (e) {
         setError(errorText(e));
       } finally {
         setBusy(false);
       }
     },
-    [isAdmin, preview, effectiveAsOf],
+    [canPick, preview, effectiveAsOf],
   );
 
   // deep link: /ui/app?q=…&as_of=…
@@ -263,29 +267,37 @@ export default function AppShell({
               onExample={(q) => { setQuestion(q); void run(q, effectiveAsOf); }}
             />
 
-            {isAdmin && (
+            {canPick && (
               <div className="preview-row">
                 <label>
-                  Preview as
+                  {signedIn ? "Preview as" : "Demo role"}
                   <select value={preview} onChange={(e) => changePreview(e.target.value as Role | "")}>
-                    <option value="">My own role (admin)</option>
-                    {PREVIEW_ROLES.map((r) => (
+                    <option value="">{signedIn ? "My own role (admin)" : "Staff"}</option>
+                    {PREVIEW_ROLES.filter((r) => signedIn || r !== "Staff").map((r) => (
                       <option key={r} value={r}>{r}</option>
                     ))}
                   </select>
                 </label>
                 <span className="hint">
-                  Admin only. Shows the answer that role would receive — the check runs on
-                  the server, and other roles have no such control.
+                  {signedIn
+                    ? "Admin only. Shows the answer that role would receive — the check runs on the server, and other roles have no such control."
+                    : "Demo only, on the shared synthetic Atlas data. Switch role to see what each one may read."}
                 </span>
               </div>
             )}
 
-            {health && health.records === 0 && (
+            {health && health.records === 0 && !previewRole && (
               <p className="notice">
                 This workspace has no records yet, so every question comes back as not
                 available. Open <button type="button" className="ghost-btn sm"
                 onClick={openWorkspace}>Workspace</button> and upload a workbook, then ask again.
+              </p>
+            )}
+
+            {health && health.records === 0 && previewRole && (
+              <p className="notice">
+                {previewRole} can't read any records in this workspace. That is the access
+                check working, not missing data. Switch the demo role to Staff or Manager.
               </p>
             )}
 
@@ -330,16 +342,16 @@ export default function AppShell({
         )}
 
         {view === "history" && (
-          <SearchHistory preview={isAdmin && preview ? preview : null} onReplay={(q) => { setQuestion(q); void run(q, asOf); }} />
+          <SearchHistory preview={previewRole} onReplay={(q) => { setQuestion(q); void run(q, asOf); }} />
         )}
 
-        {view === "map" && <MapView asOf={effectiveAsOf} preview={isAdmin && preview ? preview : null} />}
+        {view === "map" && <MapView asOf={effectiveAsOf} preview={previewRole} />}
         {view === "guard" && <DraftGuard asOf={effectiveAsOf} />}
         {view === "status" && <SystemStatus />}
         {view === "bench" && <BenchmarkView />}
 
         {view === "workspace" && (
-          me ? (
+          signedIn && me ? (
             <WorkspaceView
               me={me} projects={projects}
               onChanged={() => { void onSessionChange().then(refreshData); }}

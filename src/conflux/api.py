@@ -100,7 +100,7 @@ def _principal(session: str | None, body_role: str | None,
     # Signed out: only the synthetic public demo workspace is reachable, never a
     # real company. The role here is a *simulation* for the jury demo and it can
     # only ever select among views of that synthetic dataset.
-    role = body_role or "Staff"
+    role = preview if preview in ("External", "Staff", "Manager") else (body_role or "Staff")
     return {"company_id": DEMO, "role": role, "user_id": None, "auth": "demo",
             "company_name": "Atlas (demo workspace)", "app_role": None,
             "demo_simulation": True}
