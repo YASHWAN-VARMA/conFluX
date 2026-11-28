@@ -109,7 +109,7 @@ export default function AppShell({
   }, [refreshData]);
 
   useEffect(() => {
-    getSuggestions().then((r) => setGroups(r.groups)).catch(() => {});
+    getSuggestions(previewRole).then((r) => setGroups(r.groups)).catch(() => {});
   }, []);
 
   // The as-of date is a property of the workspace, not of the demo corpus. A
