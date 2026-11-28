@@ -1,7 +1,17 @@
-/** Mirrors the Answer object returned by POST /ask. */
+/** Server contracts. `Answer` mirrors src/conflux/schema.py. */
 
 export type Verdict = "answer" | "uncertain" | "refuse" | "abstain";
 export type Role = "External" | "Staff" | "Manager";
+
+export type View =
+  | "search"
+  | "projects"
+  | "timeline"
+  | "history"
+  | "guard"
+  | "status"
+  | "bench"
+  | "workspace";
 
 export interface Citation {
   record_id: string;
@@ -29,7 +39,7 @@ export interface Item {
   approved_value?: string | null;
 }
 
-export interface Person {
+export interface PersonRef {
   person_id: string;
   name: string;
   role: string;
@@ -56,7 +66,7 @@ export interface Answer {
   timeline: TimelinePoint[];
   items: Item[];
   check: Record<string, string | null>;
-  ask_whom: Person[];
+  ask_whom: PersonRef[];
   latency_ms: number;
   principal?: {
     auth: "demo" | "session";
@@ -64,6 +74,23 @@ export interface Answer {
     company: string;
     app_role: string | null;
   };
+}
+
+export interface Health {
+  ok: boolean;
+  records: number;
+  claims: number;
+  model: string;
+  company?: string;
+  auth?: string;
+  db?: string;
+}
+
+export interface Project {
+  project_id: string;
+  project_name: string;
+  records: number;
+  restricted: number;
 }
 
 export interface Suggestion {
@@ -79,23 +106,76 @@ export interface SuggestionGroup {
   items: Suggestion[];
 }
 
-export interface Project {
-  project_id: string;
-  project_name: string;
-  records: number;
-  restricted: number;
+export interface LogEntry {
+  id: number;
+  at: string;
+  role: string;
+  question: string;
+  project_id: string | null;
+  attribute: string | null;
+  verdict: string;
+  value: string | null;
+  parser: string | null;
+  latency_ms: number | null;
 }
+
+export interface BenchRow {
+  query_id: string;
+  role: string;
+  as_of: string;
+  verdict: string;
+  value: string | null;
+  score: number;
+}
+
+export interface BenchResult {
+  summary: Record<string, number>;
+  rows: BenchRow[];
+}
+
+export interface TimelineResponse {
+  project_id: string;
+  verdict: string;
+  timeline: TimelinePoint[];
+  text: string;
+}
+
+export interface Cost {
+  usd: number;
+  calls: number;
+  tokens_in: number;
+  tokens_out: number;
+  remaining_usd: number;
+  budget_usd: number;
+}
+
+/* ── session ─────────────────────────────────────────────────────────────── */
 
 export interface Me {
   authenticated: boolean;
   demo?: boolean;
   user?: {
-    user_id: string; company_id: string; email: string; name: string;
-    role: string; viewer_role: string; company_name?: string; slug?: string;
+    user_id: string;
+    company_id: string;
+    email: string;
+    name: string;
+    role: string;
+    viewer_role: string;
+    company_name?: string;
+    slug?: string;
   };
   company: { company_id: string; name: string; slug?: string };
-  team?: { user_id: string; email: string; name: string; role: string }[];
+  team?: TeamMember[];
 }
+
+export interface TeamMember {
+  user_id: string;
+  email: string;
+  name: string;
+  role: string;
+}
+
+/* ── upload / compose / review ───────────────────────────────────────────── */
 
 export interface UploadReport {
   ok?: boolean;
@@ -122,34 +202,36 @@ export interface UploadResult {
 }
 
 export interface UploadRow {
-  upload_id: string; filename: string; status: string; created_at: string;
-}
-
-export interface Cost {
-  usd: number; calls: number; tokens_in: number; tokens_out: number;
-  remaining_usd: number; budget_usd: number;
-}
-
-/** Tenant ids are namespaced (`acme-D003`). Show the part a human reads. */
-export const shortId = (id: string): string =>
-  id.replace(/^[a-z0-9]*(?:-[a-z0-9]+)*-(?=[DNTPM]\d)/, "");
-
-export interface TeamMember {
-  user_id: string; email: string; name: string; role: string;
+  upload_id: string;
+  filename: string;
+  status: string;
+  created_at: string;
 }
 
 export interface ComposeResult {
   record: {
-    record_id: string; kind: string; project_id: string; status: string;
-    visibility: string; ts: string; title: string; body: string;
+    record_id: string;
+    kind: string;
+    project_id: string;
+    status: string;
+    visibility: string;
+    ts: string;
+    title: string;
+    body: string;
   };
   claims: { attribute: string | null; value: string | null; reason: string | null }[];
   needs_review: boolean;
 }
 
 export interface ReviewRecord {
-  record_id: string; kind: string; project_id: string; ts: string;
-  status: string; visibility: string; title: string; body: string;
+  record_id: string;
+  kind: string;
+  project_id: string;
+  ts: string;
+  status: string;
+  visibility: string;
+  title: string;
+  body: string;
   project_name: string | null;
   /** what the model proposed — never a claim, a human must confirm */
   suggested_attribute: string | null;

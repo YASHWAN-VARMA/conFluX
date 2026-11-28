@@ -87,7 +87,7 @@ export function Login() {
                onKeyDown={(e) => e.key === "Enter" && submit()} placeholder="••••••••" />
       </label>
       <Error msg={error} />
-      <button className="btn primary block" onClick={submit} disabled={busy}>
+      <button className="btn" onClick={submit} disabled={busy}>
         {busy ? "signing in…" : "Sign in"}
       </button>
     </Shell>
@@ -138,11 +138,11 @@ export function SignUp() {
                placeholder="at least 8 characters" />
       </label>
       <Error msg={error} />
-      <button className="btn primary block" onClick={submit}
+      <button className="btn" onClick={submit}
               disabled={busy || !company || !name || !email || password.length < 8}>
         {busy ? "creating…" : "Create workspace"}
       </button>
-      <p className="fine">
+      <p className="hint">
         Passwords are scrypt-hashed. Your records are isolated: no other company can
         read them, including us.
       </p>
@@ -172,7 +172,7 @@ export function Forgot() {
         <>
           <p className="auth-ok">{sent.message}</p>
           {sent.link && (
-            <p className="fine">
+            <p className="hint">
               <Link to={sent.link.replace(window.location.origin, "").replace("/ui", "")}>
                 Open the reset link →
               </Link>
@@ -185,7 +185,7 @@ export function Forgot() {
             <input type="email" value={email} autoFocus onChange={(e) => setEmail(e.target.value)}
                    onKeyDown={(e) => e.key === "Enter" && submit()} placeholder="you@company.com" />
           </label>
-          <button className="btn primary block" onClick={submit} disabled={busy || !email}>
+          <button className="btn" onClick={submit} disabled={busy || !email}>
             {busy ? "sending…" : "Send reset link"}
           </button>
         </>
@@ -235,11 +235,11 @@ export function Reset({ token }: { token: string }) {
                      onChange={(e) => setPassword(e.target.value)}
                      placeholder="at least 8 characters" />
             </label>
-            <button className="btn primary block" onClick={submit}
+            <button className="btn" onClick={submit}
                     disabled={busy || password.length < 8}>
               {busy ? "saving…" : "Update password"}
             </button>
-            <p className="fine">This signs you out everywhere else.</p>
+            <p className="hint">This signs you out everywhere else.</p>
           </>
         )
       )}
@@ -298,7 +298,7 @@ export function Join({ token }: { token: string }) {
             <input type="password" value={password} onChange={(e) => setPassword(e.target.value)}
                    placeholder="at least 8 characters" />
           </label>
-          <button className="btn primary block" onClick={submit}
+          <button className="btn" onClick={submit}
                   disabled={busy || !name || password.length < 8}>
             {busy ? "joining…" : `Join ${invite.company_name}`}
           </button>

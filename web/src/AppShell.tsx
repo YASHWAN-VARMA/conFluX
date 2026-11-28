@@ -1,46 +1,78 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { ApiError, ask, getHealth, getProjects, getSuggestions, logout } from "./api";
+import BenchmarkView from "./components/BenchmarkView";
+import DraftGuard from "./components/DraftGuard";
+import DateSelector from "./components/DateSelector";
 import Link from "./components/Link";
+import ProjectsView from "./components/ProjectsView";
+import RoleSelector from "./components/RoleSelector";
+import SearchHistory from "./components/SearchHistory";
+import SearchInterface from "./components/SearchInterface";
+import SearchResults from "./components/SearchResults";
+import SystemStatus from "./components/SystemStatus";
+import TimelineView from "./components/TimelineView";
+import WorkspaceView from "./components/WorkspaceView";
 import { navigate } from "./router";
-import { ask, getHealth, getProjects, getSuggestions, logout } from "./api";
-import AnswerCard from "./components/AnswerCard";
-import Sidebar from "./components/Sidebar";
-import WorkspacePanel from "./components/WorkspacePanel";
-import type { Answer, Me, Project, Role, SuggestionGroup } from "./types";
+import type { Answer, Health, Me, Project, Role, SuggestionGroup, View } from "./types";
+import { APP_ROLE_TO_VIEWER, EXAMPLE_QUESTIONS } from "./lib/format";
 
-const ROLES: Role[] = ["External", "Staff", "Manager"];
+const ITEMS: [View, string][] = [
+  ["search", "Search"],
+  ["projects", "Projects"],
+  ["timeline", "Timeline"],
+  ["history", "History"],
+  ["guard", "Draft Guard"],
+  ["status", "Status"],
+  ["bench", "Benchmark"],
+];
+
+function errorText(e: unknown): string {
+  if (e instanceof ApiError) {
+    if (e.status === 0) return "Can't reach the conFluX API. Is `make serve` running on :8000?";
+    if (e.status === 422) return "That question wasn't valid. Check the text and the date.";
+    return e.message;
+  }
+  return "Something went wrong.";
+}
 
 export default function AppShell({
   me,
   onSessionChange,
+  initialQuery,
 }: {
   me: Me | null;
   onSessionChange: () => Promise<void>;
+  initialQuery: URLSearchParams;
 }) {
-  const [view, setView] = useState<"ask" | "workspace">("ask");
+  const signedIn = Boolean(me?.authenticated);
+  const lockedRole: Role | null = signedIn
+    ? (APP_ROLE_TO_VIEWER[me?.user?.role ?? "staff"] ?? "Staff")
+    : null;
 
+  const [view, setView] = useState<View>("search");
   const [role, setRole] = useState<Role>("Staff");
   const [asOf, setAsOf] = useState("2026-08-12");
-  const [question, setQuestion] = useState(
-    "What is the current approved release window for Atlas checkout, and why did it change?",
-  );
+  const [question, setQuestion] = useState("");
   const [answer, setAnswer] = useState<Answer | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [projects, setProjects] = useState<Project[]>([]);
+  const [projectsLoaded, setProjectsLoaded] = useState(false);
   const [groups, setGroups] = useState<SuggestionGroup[]>([]);
-  const [health, setHealth] = useState<string>("");
+  const [health, setHealth] = useState<Health | null>(null);
+  const [timelineProject, setTimelineProject] = useState("");
 
-  const signedIn = Boolean(me?.authenticated);
-  // signed in → the server decides the role; the switcher is a demo affordance only
-  const activeRole: Role = signedIn ? ((me?.user?.viewer_role as Role) ?? "Staff") : role;
+  const activeRole: Role = lockedRole ?? role;
 
   const refreshData = useCallback(async () => {
     try {
       const [p, h] = await Promise.all([getProjects(), getHealth()]);
       setProjects(p.projects);
-      setHealth(`${h.records} records · ${h.claims} claims · ${h.company}`);
+      setHealth(h);
     } catch {
-      setError("Can't reach the API. Run: make serve");
+      setError("Can't reach the conFluX API. Is `make serve` running on :8000?");
+    } finally {
+      setProjectsLoaded(true);
     }
   }, []);
 
@@ -49,62 +81,62 @@ export default function AppShell({
     getSuggestions().then((r) => setGroups(r.groups)).catch(() => {});
   }, [refreshData]);
 
-  const run = useCallback(async (q: string, r: Role, d: string) => {
-    setBusy(true);
-    setError(null);
-    try {
-      setAnswer(await ask(q, r, d));
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "the API didn't answer");
-    } finally {
-      setBusy(false);
-    }
-  }, []);
+  const run = useCallback(
+    async (q: string, r: Role, d: string) => {
+      setBusy(true);
+      setError(null);
+      setView("search");
+      try {
+        setAnswer(await ask(q, r, d));
+      } catch (e) {
+        setError(errorText(e));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [],
+  );
 
-  // deep link: /ui/?q=...&role=Manager&as_of=2026-08-24
+  // deep link: /app?q=…&role=…&as_of=…  (the landing page hands off here)
+  const [booted, setBooted] = useState(false);
   useEffect(() => {
-    const p = new URLSearchParams(window.location.search);
-    const q = p.get("q");
-    const r = p.get("role") as Role | null;
-    const d = p.get("as_of");
-    if (r && ROLES.includes(r)) setRole(r);
+    if (booted) return;
+    const q = initialQuery.get("q");
+    const r = initialQuery.get("role") as Role | null;
+    const d = initialQuery.get("as_of");
+    if (r) setRole(r);
     if (d) setAsOf(d);
     if (q) {
       setQuestion(q);
-      void run(q, r ?? "Staff", d ?? "2026-08-12");
+      void run(q, (lockedRole ?? r) ?? "Staff", d ?? "2026-08-12");
     }
-  }, [run]);
+    setBooted(true);
+  }, [initialQuery, run, booted, lockedRole]);
 
   const submit = () => {
-    if (question.trim().length > 3) void run(question, activeRole, asOf);
-  };
-
-  const pick = (q: string, r: Role, d: string) => {
-    setQuestion(q);
-    setRole(r);
-    setAsOf(d);
-    setView("ask");
-    void run(q, signedIn ? activeRole : r, d);
+    if (question.trim().length >= 4) void run(question, activeRole, asOf);
   };
 
   const switchRole = (r: Role) => {
-    if (signedIn) return;
+    if (lockedRole) return;
     setRole(r);
-    if (answer) void run(question, r, asOf);
+    if (answer) void run(answer.question, r, asOf);
   };
 
   const switchAsOf = (d: string) => {
     setAsOf(d);
-    if (answer) void run(question, activeRole, d);
+    if (answer) void run(answer.question, activeRole, d);
   };
 
-  const openWorkspace = () => {
-    if (!signedIn) {
-      navigate("/login");
-      return;
-    }
-    setView("workspace");
+  const pickProject = (p: Project) => {
+    setQuestion(`Tell me everything about ${p.project_name}`);
+    void run(`Tell me everything about ${p.project_name}`, activeRole, asOf);
   };
+
+  const examples = useMemo(() => {
+    const flat = groups.flatMap((g) => g.items.map((i) => i.q));
+    return flat.length ? flat.slice(0, 4) : EXAMPLE_QUESTIONS;
+  }, [groups]);
 
   const doLogout = async () => {
     await logout().catch(() => {});
@@ -113,158 +145,133 @@ export default function AppShell({
     navigate("/");
   };
 
-  const groupsToShow = useMemo(() => groups, [groups]);
-
   return (
-    <div className="app">
+    <div className="shell">
       <header className="topbar">
-        <div className="brand">
-          <span className="dot" />
-          <div>
-            <h1>conFluX</h1>
-            <p>Authoritative answers from a claim ledger — not from retrieved text.</p>
-          </div>
-        </div>
-
-        <div className="controls">
+        <Link to="/" className="brandmark" aria-label="conFluX home">
+          conFlu<b style={{ color: "var(--accent)" }}>X</b>
+        </Link>
+        <div className="top-controls">
           {signedIn ? (
             <>
-              <span className="company-chip" title="your workspace">
-                {me?.company.name}
-              </span>
-              <nav className="views">
-                <button className={view === "ask" ? "on" : ""} onClick={() => setView("ask")}>
-                  Ask
-                </button>
-                <button
-                  className={view === "workspace" ? "on" : ""}
-                  onClick={openWorkspace}
-                >
-                  Workspace
-                </button>
-              </nav>
+              <span className="company-tag">{me?.company.name}</span>
               <span className="role-badge">{me?.user?.role}</span>
-              <button className="ghost light" onClick={doLogout}>Sign out</button>
+              <button type="button" className="ghost-btn sm" onClick={doLogout}>
+                Sign out
+              </button>
             </>
           ) : (
             <>
-              <span className="demo-pill">demo workspace</span>
-              <div className="segmented" role="group" aria-label="viewer role">
-                {ROLES.map((r) => (
-                  <button key={r} className={r === role ? "on" : ""} onClick={() => switchRole(r)}>
-                    {r}
-                  </button>
-                ))}
-              </div>
-              <label className="datefield">
-                <span>as of</span>
-                <input type="date" value={asOf} onChange={(e) => switchAsOf(e.target.value)} />
-              </label>
-              <Link to="/login" className="ghost light">Sign in</Link>
-              <Link to="/signup" className="ghost light strong">Create workspace</Link>
+              <span className="company-tag" title="the organiser's dataset">demo workspace</span>
+              <RoleSelector role={role} onChange={switchRole} />
+              <Link to="/login" className="ghost-btn sm">Sign in</Link>
             </>
           )}
+          <DateSelector value={asOf} onChange={switchAsOf} />
         </div>
       </header>
 
-      {!signedIn && (
-        <div className="demo-banner">
-          You are in the <b>demo workspace</b> — the organiser&apos;s dataset, read-only.
-          Create a workspace to upload your own records.
-        </div>
-      )}
+      <nav className="rail" aria-label="Workspace">
+        {ITEMS.map(([v, label]) => (
+          <button
+            key={v} type="button" className={v === view ? "on" : ""}
+            aria-current={v === view ? "page" : undefined}
+            onClick={() => setView(v)}
+          >
+            {label}
+          </button>
+        ))}
+        <div className="rule" />
+        <button
+          type="button" className={view === "workspace" ? "on" : ""}
+          onClick={() => setView("workspace")}
+        >
+          Workspace
+        </button>
+        {!signedIn && (
+          <Link to="/signup" className="ghost-btn sm" style={{ margin: "8px 10px" }}>
+            Create workspace
+          </Link>
+        )}
+      </nav>
 
-      <main>
-        <Sidebar
-          projects={projects}
-          role={activeRole}
-          onPick={(p) => {
-            setView("ask");
-            pick(`Tell me everything about ${p.project_name}`, activeRole, asOf);
-          }}
-        />
-
-        <section className="work">
-          {view === "workspace" && me ? (
-            <WorkspacePanel
-              me={me}
-              projects={projects}
-              onChanged={() => {
-                void onSessionChange().then(refreshData);
-              }}
+      <main className="main">
+        {view === "search" && (
+          <>
+            <SearchInterface
+              expanded question={question} onQuestion={setQuestion}
+              onExpand={() => {}}
+              role={activeRole} onRole={switchRole} roleLocked={Boolean(lockedRole)}
+              asOf={asOf} onAsOf={switchAsOf} busy={busy} onSubmit={submit} compact
+              onGoWorkspace={() => setView("workspace")}
+              examples={answer ? [] : examples}
+              onExample={(q) => { setQuestion(q); void run(q, activeRole, asOf); }}
             />
-          ) : projects.length === 0 ? (
-            <div className="empty">
-              <h2>This workspace has no records yet</h2>
-              <p className="muted">
-                Every answer needs something to answer from. Upload a workbook and the
-                system will extract claims, report what it understood, and flag anything
-                it could not parse.
-              </p>
-              <button className="primary" onClick={openWorkspace}>
-                Go to Workspace → upload
-              </button>
+            <div className="q-meta">
+              <span className="chip"><b>Corpus</b> {health?.records ?? "—"} records</span>
+              <span className="chip"><b>Claims</b> {health?.claims ?? "—"}</span>
+              <span className="chip"><b>Workspace</b> {health?.company ?? "—"}</span>
             </div>
+            {(answer || error || busy) && (
+              <SearchResults
+                question={question} role={activeRole} asOf={asOf} busy={busy}
+                answer={answer} error={error} onRetry={submit}
+                compareRoles={!lockedRole}
+              />
+            )}
+          </>
+        )}
+
+        {view === "projects" && (
+          <ProjectsView
+            projects={projects} loaded={projectsLoaded}
+            onPick={pickProject}
+            onTimeline={(p) => { setTimelineProject(p.project_id); setView("timeline"); }}
+          />
+        )}
+
+        {view === "timeline" && (
+          <TimelineView
+            projects={projects} projectId={timelineProject} onProject={setTimelineProject}
+            role={activeRole} asOf={asOf}
+          />
+        )}
+
+        {view === "history" && (
+          <SearchHistory
+            onReplay={(q) => { setQuestion(q); void run(q, activeRole, asOf); }}
+          />
+        )}
+
+        {view === "guard" && <DraftGuard role={activeRole} asOf={asOf} />}
+        {view === "status" && <SystemStatus />}
+        {view === "bench" && <BenchmarkView />}
+
+        {view === "workspace" && (
+          me ? (
+            <WorkspaceView
+              me={me} projects={projects}
+              onChanged={() => { void onSessionChange().then(refreshData); }}
+            />
           ) : (
-            <>
-              <div className="askbox">
-                <textarea
-                  value={question}
-                  onChange={(e) => setQuestion(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && !e.shiftKey) {
-                      e.preventDefault();
-                      submit();
-                    }
-                  }}
-                  rows={2}
-                  placeholder="Ask about a project, a decision, or check something you're about to write…"
-                />
-                <button className="primary" onClick={submit} disabled={busy}>
-                  {busy ? "resolving…" : "Ask"}
-                </button>
+            <div className="view">
+              <h2>Workspace</h2>
+              <p className="lede">
+                Creating a workspace gives you a private place to upload your own workbook,
+                add meetings by hand and invite your team. The demo workspace is read-only.
+              </p>
+              <div className="row">
+                <Link to="/signup" className="submit" style={{ height: 40, padding: "0 20px" }}>
+                  Create a workspace
+                </Link>
+                <Link to="/login" className="ghost-btn" style={{ padding: "9px 18px" }}>
+                  Sign in
+                </Link>
               </div>
-
-              {error && <div className="banner error">{error}</div>}
-
-              {answer && (
-                <AnswerCard
-                  answer={answer}
-                  canCompare={!signedIn}
-                  onCompare={(r) => pick(answer.question, r, asOf)}
-                />
-              )}
-
-              <div className={"suggestions" + (answer ? " compact" : "")}>
-                {groupsToShow.slice(0, answer ? 3 : 6).map((g) => (
-                  <div className="group" key={g.label}>
-                    <h3>{g.label}</h3>
-                    {!answer && <p>{g.why}</p>}
-                    {g.items.slice(0, answer ? 2 : 3).map((it) => (
-                      <button
-                        key={it.q + it.role}
-                        className="chip"
-                        onClick={() => pick(it.q, it.role, it.as_of)}
-                      >
-                        <span className={`tag ${it.role.toLowerCase()}`}>{it.role}</span>
-                        {it.q}
-                      </button>
-                    ))}
-                  </div>
-                ))}
-              </div>
-            </>
-          )}
-        </section>
+            </div>
+          )
+        )}
       </main>
-
-      <footer>
-        <span>{health}</span>
-        <span className="muted">
-          deterministic resolver · model optional · every answer cites its evidence
-        </span>
-      </footer>
-
     </div>
   );
 }

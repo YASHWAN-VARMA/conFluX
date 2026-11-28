@@ -84,9 +84,14 @@ def _empty(question: str, intent: Intent, role: str, text: str,
 
 
 # ─────────────────────────────────────────────────────────── handlers
+def _company(intent) -> str:
+    return (intent.extras or {}).get("company_id", "demo")
+
+
 def _current(con, intent, role, question) -> Answer:
     ans = resolve(con, question, role, as_of=intent.as_of,
-                  project_id=intent.project_id, attribute=intent.attribute)
+                  project_id=intent.project_id, attribute=intent.attribute,
+                  company_id=_company(intent))
     ans.intent["kind"] = intent.kind
     if intent.project_id:
         ans.timeline = _timeline_rows(con, intent.project_id, role, intent.as_of)
@@ -276,7 +281,8 @@ def _check(con, intent, role, question) -> Answer:
                       "Tell me the project and the attribute you are writing about, "
                       "e.g. 'the release window for Atlas checkout is Friday 18:00'.")
     base = resolve(con, question, role, as_of=intent.as_of,
-                   project_id=intent.project_id, attribute=intent.attribute)
+                   project_id=intent.project_id, attribute=intent.attribute,
+                   company_id=_company(intent))
     if base.verdict != Verdict.ANSWER:
         return base
 
@@ -331,7 +337,7 @@ def _search(con, intent, role, question) -> Answer:
         return _empty(question, intent, role,
                       "Which attribute should I compare across projects?")
     q = question.lower()
-    company_id = intent.extras.get("company_id", "demo")
+    company_id = _company(intent)
     projects = con.execute("SELECT project_id, project_name FROM project "
                            "WHERE company_id=?", (company_id,)).fetchall()
     rows = []

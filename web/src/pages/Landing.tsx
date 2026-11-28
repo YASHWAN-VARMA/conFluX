@@ -1,171 +1,193 @@
+import { useEffect, useRef, useState } from "react";
 import Link from "../components/Link";
+import OrbitingDots from "../components/OrbitingDots";
+import SearchInterface from "../components/SearchInterface";
+import type { Role } from "../types";
+import { EXAMPLE_QUESTIONS } from "../lib/format";
 
-export default function Landing() {
+export default function Landing({
+  onAsk,
+}: {
+  onAsk: (question: string, role: Role, asOf: string) => void;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const [question, setQuestion] = useState("");
+  const [role, setRole] = useState<Role>("Staff");
+  const [asOf, setAsOf] = useState("2026-08-12");
+  const [barWidth, setBarWidth] = useState(560);
+  const stage = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "/" && !expanded) {
+        e.preventDefault();
+        setExpanded(true);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [expanded]);
+
+  useEffect(() => {
+    const w = stage.current?.clientWidth ?? 800;
+    setBarWidth(Math.min(720, w * 0.92));
+  }, [expanded]);
+
+  const submit = () => {
+    if (question.trim().length < 4) return;
+    onAsk(question.trim(), role, asOf);
+  };
+
   return (
-    <div className="landing">
-      <header className="nav">
-        <div className="nav-brand">
-          <span className="dot" />
-          <b>conFluX</b>
+    <>
+      <div className="hero-screen" ref={stage}>
+        <OrbitingDots converge={expanded} barWidth={barWidth} />
+        <div className="landing-center">
+          <SearchInterface
+            expanded={expanded}
+            onExpand={() => setExpanded(true)}
+            question={question}
+            onQuestion={setQuestion}
+            role={role}
+            onRole={setRole}
+            asOf={asOf}
+            onAsOf={setAsOf}
+            busy={false}
+            onSubmit={submit}
+            examples={EXAMPLE_QUESTIONS}
+            onExample={(q) => { setQuestion(q); }}
+          />
+          {!expanded && (
+            <p className="tagline">
+              Find the context behind every answer. Then check who decided it.
+            </p>
+          )}
         </div>
-        <nav className="nav-links">
+
+        <div className="wordmark">conFlu<b style={{ color: "var(--accent)" }}>X</b></div>
+
+        <a className="scroll-cue" href="#story">↓ the story</a>
+
+        <nav className="landing-nav" aria-label="Get started">
           <Link to="/app">Live demo</Link>
           <Link to="/login">Sign in</Link>
-          <Link to="/signup" className="nav-cta">Create a workspace</Link>
+          <Link to="/signup">Create a workspace</Link>
+          <a href="#story">Why this exists</a>
         </nav>
-      </header>
+      </div>
 
-      <section className="hero">
-        <p className="eyebrow">organisational memory · PS-01</p>
-        <h1>
-          Your company already has the answer.
-          <br />
-          <span className="dim">It’s in a Slack thread from March.</span>
-        </h1>
-        <p className="lede">
-          conFluX answers from the actual record — the approved decision, what it
-          replaced, and why — with a citation for every claim. And it tells you which
-          parts of the record it rejected to get there.
-        </p>
-        <div className="hero-actions">
-          <Link to="/app" className="btn primary lg">Ask it something →</Link>
-          <Link to="/signup" className="btn ghost lg">Start your own workspace</Link>
-        </div>
-        <p className="fine">No signup for the demo. No card. No “contact sales”.</p>
-      </section>
+      <div className="narrative" id="story">
+        <section>
+          <div className="story-grid">
+            <div>
+              <h2>Monday, 9:04am. Priya left on Friday.</h2>
+              <p>
+                She knew why the release moved. She knew which document was real and which
+                was the one someone renamed to <code>FINAL_v3_use-this-one</code>. She knew
+                the Friday window was approved in August and quietly replaced in September.
+              </p>
+              <p>
+                Nobody wrote it down in one place. It is written down in <em>seven</em>{" "}
+                places, and three of them disagree.
+              </p>
+              <p className="payoff">
+                Your new joiner has the same question every new joiner has:{" "}
+                <em>&ldquo;so what are we actually doing?&rdquo;</em>
+              </p>
+            </div>
+            <div className="doc-stack">
+              <div className="doc-card primary-doc">
+                <span className="stamp approved">APPROVED</span>
+                <b>D003 · Decision record v2</b>
+                <p>release window is Tuesday 10:00, replacing Friday 18:00</p>
+              </div>
+              <div className="doc-card stale-doc">
+                <span className="stamp superseded">SUPERSEDED</span>
+                <b>D002 · Decision record v1</b>
+                <p>release window approved as Friday 18:00</p>
+              </div>
+              <div className="doc-card rumour-doc">
+                <span className="stamp chatter">CHATTER</span>
+                <b>M010 · #atlas-release</b>
+                <p>&ldquo;Pilot notes mention Friday 18:00 — check the approved decision&rdquo;</p>
+              </div>
+              <p className="note">All three mention the release window. Only one is true.</p>
+            </div>
+          </div>
+        </section>
 
-      <section className="story">
-        <div className="story-text">
-          <h2>Monday, 9:04am. Priya left on Friday.</h2>
-          <p>
-            She knew why the release moved. She knew which document was real and which
-            one was the version someone renamed to <code>FINAL_v3_use-this-one</code>.
-            She knew that the Friday window was approved in August and quietly replaced
-            in September.
+        <section>
+          <h2>Search finds what sounds right. conFluX finds what <em>is</em>.</h2>
+          <p className="sub">
+            The most similar sentence in your company is usually the stale or unapproved one,
+            because people phrase questions the way they talk.
           </p>
-          <p>
-            Nobody wrote it down in one place. It is written down in <em>seven</em>
-            places, and three of them disagree.
-          </p>
-          <p className="payoff">
-            Your new joiner has the same question every new joiner has:{" "}
-            <em>“so what are we actually doing?”</em>
-          </p>
-        </div>
-        <div className="story-art" aria-hidden="true">
-          <div className="doc approved">
-            <span className="tag-approved">APPROVED</span>
-            <b>D003 · Decision record v2</b>
-            <p>release window is Tuesday 10:00, replacing Friday 18:00</p>
+          <div className="compare-grid-4">
+            <div className="compare-card no">
+              <h3>Ask your intranet</h3>
+              <p>Returns last year&rsquo;s wiki page. The page is a graveyard with a search box.</p>
+            </div>
+            <div className="compare-card no">
+              <h3>Ask a chatbot</h3>
+              <p>
+                Confidently invents a third answer, attributed to a document that does not
+                exist. Sounds great. Is wrong.
+              </p>
+            </div>
+            <div className="compare-card no">
+              <h3>Ask Priya</h3>
+              <p>Priya has left. Her status says &ldquo;away&rdquo; and has for eleven weeks.</p>
+            </div>
+            <div className="compare-card yes">
+              <h3>Ask the record</h3>
+              <p>
+                Tuesday 10:00 — approved 8 Aug, replacing Friday 18:00, because customer
+                acceptance criteria changed. Source D003, confirmed in N001.
+              </p>
+            </div>
           </div>
-          <div className="doc stale">
-            <span className="tag-stale">SUPERSEDED</span>
-            <b>D002 · Decision record v1</b>
-            <p>release window approved as Friday 18:00</p>
-          </div>
-          <div className="doc rumour">
-            <span className="tag-rumour">CHATTER</span>
-            <b>M010 · #atlas-release</b>
-            <p>“Pilot notes mention Friday 18:00 — check the approved decision”</p>
-          </div>
-          <p className="art-note">
-            All three mention the release window. Only one is true.
-          </p>
-        </div>
-      </section>
+        </section>
 
-      <section className="compare">
-        <h2>Search finds what sounds right. conFluX finds what <em>is</em>.</h2>
-        <div className="cards">
-          <div className="card bad">
-            <h3>Ask your intranet</h3>
-            <p>Returns last year’s wiki page. The page is a graveyard with a search box.</p>
-          </div>
-          <div className="card bad">
-            <h3>Ask a chatbot</h3>
-            <p>
-              Confidently invent a third answer, attributed to a document that does not
-              exist. Sounds great. Is wrong.
-            </p>
-          </div>
-          <div className="card bad">
-            <h3>Ask Priya</h3>
-            <p>Priya has left. Her Slack status says “away” and has for eleven weeks.</p>
-          </div>
-          <div className="card good">
-            <h3>Ask the record</h3>
-            <p>
-              Tuesday 10:00 — approved on 8 Aug, replacing Friday 18:00, because
-              customer acceptance criteria changed. Source: D003, confirmed in N001.
-            </p>
+        <section>
+          <h2>The part most tools leave out</h2>
+          <p className="sub">Four outcomes, all legitimate. &ldquo;I don&rsquo;t know&rdquo; is one of them.</p>
+          <ul className="honesty-list">
+            <li>
+              <b>The model never decides the answer.</b> It reads intent and writes sentences.
+              The value, its authority and your access come from the database.
+            </li>
+            <li>
+              <b>Model guesses are marked as guesses.</b> If it proposes a claim from unfamiliar
+              text, a human confirms it first — it cannot sneak into an answer.
+            </li>
+            <li>
+              <b>A refusal and a blank look the same.</b> Above your clearance you get one
+              sentence that does not reveal whether the record exists.
+            </li>
+            <li>
+              <b>It shows what it rejected.</b> The draft, the rumour and the abandoned
+              alternative sit under every answer with the reason each one lost.
+            </li>
+          </ul>
+        </section>
+
+        <div className="band">
+          <h2>Seven places, three opinions, one answer.</h2>
+          <div className="row">
+            <Link to="/app" className="ghost-btn" style={{ padding: "10px 22px", fontSize: 14 }}>
+              Try the demo workspace
+            </Link>
+            <Link to="/signup" className="submit" style={{ height: 40, padding: "0 22px" }}>
+              Upload your own records
+            </Link>
           </div>
         </div>
-      </section>
 
-      <section className="features">
-        <h2>What it does that a search box cannot</h2>
-        <div className="feature-grid">
-          <article>
-            <h3>Knows what was replaced</h3>
-            <p>
-              Every answer carries its predecessor. “It changed from Friday 18:00” is
-              part of the answer, not a follow-up question.
-            </p>
-          </article>
-          <article>
-            <h3>Shows what it rejected</h3>
-            <p>
-              The draft, the rumour and the abandoned alternative sit under every answer
-              with the reason each one lost. Auditors like this. So do sceptics.
-            </p>
-          </article>
-          <article>
-            <h3>Refuses, precisely</h3>
-            <p>
-              Above your clearance, you get a refusal that does not reveal whether the
-              thing exists. Below the evidence, you get “not in the record”.
-            </p>
-          </article>
-          <article>
-            <h3>Catches you mid-sentence</h3>
-            <p>
-              Type what you are about to write and it checks the claim against the
-              record first — the one moment knowledge is actually useful.
-            </p>
-          </article>
-        </div>
-      </section>
-
-      <section className="honesty">
-        <h2>The part most tools leave out</h2>
-        <ul>
-          <li>
-            <b>The model never decides the answer.</b> It reads intent and writes
-            sentences. The value, its authority and your access come from the database.
-          </li>
-          <li>
-            <b>Model guesses are marked as guesses.</b> If it proposes a claim from
-            unfamiliar text, a human confirms it first. It cannot sneak into an answer.
-          </li>
-          <li>
-            <b>“I don’t know” is a feature.</b> Four outcomes, all legitimate: answer,
-            unconfirmed, refused, not in the record.
-          </li>
-        </ul>
-      </section>
-
-      <section className="cta-band">
-        <h2>Seven places, three opinions, one answer.</h2>
-        <div className="hero-actions">
-          <Link to="/app" className="btn primary lg">Try the demo workspace</Link>
-          <Link to="/signup" className="btn ghost lg">Upload your own records</Link>
-        </div>
-      </section>
-
-      <footer className="landing-foot">
-        <span>Built at INNOVEDAM 2026 · Track PS-01 “The Missing Context”</span>
-        <span className="muted">deterministic resolver · citations on every claim</span>
-      </footer>
-    </div>
+        <footer className="narrative-foot">
+          <span>Built at INNOVEDAM 2026 · Track PS-01 &ldquo;The Missing Context&rdquo;</span>
+          <span>deterministic resolver · citations on every claim</span>
+        </footer>
+      </div>
+    </>
   );
 }

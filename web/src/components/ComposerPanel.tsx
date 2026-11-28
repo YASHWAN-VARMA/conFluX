@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { addRecord } from "../api";
-import { shortId, type ComposeResult, type Project } from "../types";
+import type { ComposeResult, Project } from "../types";
+import { shortId } from "../lib/format";
 
 const KINDS = [
   { id: "meeting", label: "Meeting minutes", hint: "what was agreed in a room",
@@ -78,7 +79,7 @@ export default function ComposerPanel({
     <section className="panel">
       <h3>
         Add to memory
-        <button className="ghost small" onClick={() => setOpen(!open)}>
+        <button className="ghost-btn sm" onClick={() => setOpen(!open)}>
           {open ? "Cancel" : "+ New record"}
         </button>
       </h3>
@@ -135,7 +136,7 @@ export default function ComposerPanel({
             <textarea rows={4} value={body} onChange={(e) => setBody(e.target.value)}
               placeholder="Review of Atlas checkout: … Final revision: release window is Thursday 09:00, replacing Tuesday 10:00; reason: month-end finance freeze." />
           </label>
-          <button className="primary" onClick={submit} disabled={busy || body.trim().length < 10}>
+          <button className="submit" onClick={submit} disabled={busy || body.trim().length < 10}>
             {busy ? "reading it…" : "Add to memory"}
           </button>
         </div>

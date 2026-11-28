@@ -144,6 +144,11 @@ role × every project (`tests/test_auth.py`).
 
 `make serve` → **http://127.0.0.1:8000/ui/**
 
+![The landing page](docs/img/landing.png)
+
+The orb expands into the question bar; the dots around it are records from every source
+drifting independently, which line up into one row the moment you ask.
+
 ![An answered question](docs/img/answer.png)
 
 Three things it does that a chat box cannot:
@@ -166,8 +171,21 @@ comes to you at the moment you are about to get it wrong.
 
 ![A contradiction caught](docs/img/check.png)
 
+Six more views sit behind the rail, all reading live from the API: **Projects**,
+**Timeline** (how one decision changed, record by record), **History** (the audit trail of
+every question asked), **Status** (what the deployment is running on) and **Benchmark**
+(the organiser's 14 queries, scored on the server):
+
+![The benchmark view](docs/img/benchmark.png)
+
+Signing in adds **Workspace** — upload a workbook, add a meeting by hand, clear the review
+queue, invite the team. Passwords are scrypt-hashed, invitations are single-use links, and
+a reset signs you out everywhere.
+
+![Sign in](docs/img/login.png)
+
 Every view is a deep link, so a demo can be scripted:
-`/ui/?q=<question>&role=Manager&as_of=2026-08-24`
+`/ui/app?q=<question>&role=Manager&as_of=2026-08-24`
 
 ## Make it public
 

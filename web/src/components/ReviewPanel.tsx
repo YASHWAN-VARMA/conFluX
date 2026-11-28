@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { dismissReview, resolveReview } from "../api";
-import { shortId, type ReviewRecord } from "../types";
+import type { ReviewRecord } from "../types";
+import { shortId } from "../lib/format";
 
 export default function ReviewPanel({
   records,
@@ -16,8 +17,8 @@ export default function ReviewPanel({
     <section className="panel review">
       <h3>
         Needs review
-        <span className="pill warn">{records.length}</span>
-        <button className="ghost small" onClick={() => setOpen(!open)}>
+        <span className="badge-count">{records.length}</span>
+        <button className="ghost-btn sm" onClick={() => setOpen(!open)}>
           {open ? "Hide" : "Show"}
         </button>
       </h3>
@@ -75,7 +76,7 @@ function ReviewItem({
       <div className="review-head">
         <span className="rid">{shortId(record.record_id)}</span>
         <span className="muted">{record.kind}</span>
-        <span className="muted grow">{record.project_name ?? record.project_id}</span>
+        <span className="kind grow">{record.project_name ?? record.project_id}</span>
         <span className="muted">{record.ts.slice(0, 10)}</span>
       </div>
 
@@ -95,11 +96,11 @@ function ReviewItem({
                onChange={(e) => setValue(e.target.value)} />
         <input placeholder="reason (optional)" value={reason}
                onChange={(e) => setReason(e.target.value)} />
-        <button className="primary small" onClick={confirm}
+        <button className="submit sm" onClick={confirm}
                 disabled={busy || attribute.length < 2 || value.length < 1}>
           Confirm claim
         </button>
-        <button className="ghost small" onClick={dismiss} disabled={busy}>
+        <button className="ghost-btn sm" onClick={dismiss} disabled={busy}>
           No decision here
         </button>
       </div>

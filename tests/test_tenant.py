@@ -97,3 +97,31 @@ def test_missing_sheets_are_rejected(db, tmp_path):
     with pytest.raises(WorkbookError) as err:
         inspect_workbook(bad)
     assert "missing" in str(err.value)
+
+
+def test_empty_tenant_never_borrows_the_demo_answer(db):
+    """A workspace with no records must abstain — not answer from another tenant."""
+    from conflux.answers import answer_question
+    from conflux import auth
+
+    co = auth.create_company(db, "Empty Co")
+    ans = answer_question(db, "What is the current approved release window for Atlas checkout?",
+                          "Manager", company_id=co["company_id"])
+
+    assert ans.verdict != "answer", "an empty tenant must not answer"
+    assert ans.value is None
+    assert ans.citations == []
+
+
+def test_tenant_answer_carries_only_its_own_ids(acme):
+    """The same question answered in two tenants must cite different ids."""
+    from conflux.answers import answer_question
+    db, co, _ = acme
+
+    demo = answer_question(db, "What is the current approved release window for Atlas checkout?",
+                           "Manager", company_id=DEMO_COMPANY)
+    mine = answer_question(db, "What is the current approved release window for Atlas checkout?",
+                           "Manager", company_id=co["company_id"])
+
+    assert demo.citations and mine.citations
+    assert {c.record_id for c in demo.citations}.isdisjoint({c.record_id for c in mine.citations})

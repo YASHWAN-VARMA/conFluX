@@ -25,44 +25,46 @@ export default function App() {
     void refreshSession();
   }, [refreshSession]);
 
-  // signing in happens on a different page, so re-read the session whenever we
-  // land on the app rather than trusting the value fetched at first paint
   const onApp = path === "/app" || path.startsWith("/app/");
+
+  // signing in happens on another page, so re-read the session on every entry
   useEffect(() => {
     if (onApp) void refreshSession();
   }, [onApp, refreshSession]);
 
-  // deep links: /ui/app?q=…&role=…&as_of=…
   if (onApp) {
-    return ready ? <AppShell me={me} onSessionChange={refreshSession} /> : <Splash />;
+    return ready
+      ? <AppShell me={me} onSessionChange={refreshSession} initialQuery={query} />
+      : <Splash />;
   }
 
   const token = query.get("token") ?? "";
 
   switch (path) {
-    case "/login":
-      return <Login />;
-    case "/signup":
-      return <SignUp />;
-    case "/forgot":
-      return <Forgot />;
-    case "/reset":
-      return <Reset token={token} />;
-    case "/join":
-      return <Join token={token} />;
-    case "/":
-      return <Landing />;
+    case "/login":  return <Login />;
+    case "/signup": return <SignUp />;
+    case "/forgot": return <Forgot />;
+    case "/reset":  return <Reset token={token} />;
+    case "/join":   return <Join token={token} />;
     default:
-      return <Landing />;
+      return (
+        <Landing
+          onAsk={(q, role, asOf) => {
+            const p = new URLSearchParams({ q, role, as_of: asOf });
+            // eslint-disable-next-line no-restricted-globals
+            window.history.pushState({}, "", `/ui/app?${p.toString()}`);
+            window.dispatchEvent(new PopStateEvent("popstate"));
+          }}
+        />
+      );
   }
 }
 
 function Splash() {
   return (
     <div className="authpage">
-      <div className="auth-card">
-        <span className="dot" />
-        <p className="muted">opening the record…</p>
+      <div className="auth-card" style={{ textAlign: "center" }}>
+        <p className="auth-sub" style={{ margin: 0 }}>opening the record…</p>
       </div>
     </div>
   );

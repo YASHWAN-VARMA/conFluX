@@ -86,9 +86,9 @@ export default function TeamPanel({
     <section className="panel">
       <h3>
         Team
-        <span className="pill">{team.length}</span>
+        <span className="count">{team.length}</span>
         {isAdmin && (
-          <button className="ghost small" onClick={() => setOpen(!open)}>
+          <button className="ghost-btn sm" onClick={() => setOpen(!open)}>
             {open ? "Cancel" : "+ Add teammate"}
           </button>
         )}
@@ -111,8 +111,8 @@ export default function TeamPanel({
           </p>
           <div className="invite-link">
             <code>{inviteLink}</code>
-            <button className="ghost small" onClick={copy}>Copy</button>
-            <a className="ghost small" href={`mailto:?body=${encodeURIComponent(inviteLink)}`}>
+            <button className="ghost-btn sm" onClick={copy}>Copy</button>
+            <a className="ghost-btn sm" href={`mailto:?body=${encodeURIComponent(inviteLink)}`}>
               Open mail
             </a>
           </div>
@@ -138,7 +138,7 @@ export default function TeamPanel({
               They receive a single-use link, choose their own password, and join.
             </span>
           </label>
-          <button className="primary" onClick={invite} disabled={busy || !email}>
+          <button className="submit" onClick={invite} disabled={busy || !email}>
             {busy ? "creating…" : "Create invitation link"}
           </button>
         </div>
@@ -151,7 +151,7 @@ export default function TeamPanel({
             <li key={t.user_id}>
               <b>{t.name}</b>
               {self && <span className="muted">(you)</span>}
-              <span className="muted grow">{t.email}</span>
+              <span className="kind grow">{t.email}</span>
               {isAdmin && !self ? (
                 <select
                   className="role-select"
