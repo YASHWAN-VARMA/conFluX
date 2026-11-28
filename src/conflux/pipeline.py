@@ -70,7 +70,12 @@ def inspect_workbook(path: Path) -> dict:
                              if i["unmapped_columns"]},
         "missing": [],
         "empty_sheets": [k for k, v in counts.items() if v == 0],
-        "warnings": report["errors"],
+        "unmapped_sheets": report.get("unmapped_sheets", []),
+        "warnings": report["errors"] + (
+            [f"ignored sheet(s) we do not recognise: {', '.join(report['unmapped_sheets'])}"]
+            if report.get("unmapped_sheets") else []),
+        "inferred_columns": {e: i.get("inferred", []) for e, i in report["sheets"].items()
+                             if i.get("inferred")},
         "sha256": hashlib.sha256(Path(path).read_bytes()).hexdigest()[:16],
     }
 

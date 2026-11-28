@@ -1,10 +1,11 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   acceptInvite, forgotPassword, login, previewInvite, previewReset,
   resetPassword, signup,
 } from "../api";
 import Link from "../components/Link";
 import { navigate } from "../router";
+import { getMe } from "../api";
 
 /** Catch clauses give `unknown`; this is the one place we read it. */
 const errMsg = (e: unknown, fallback: string): string =>
@@ -18,6 +19,21 @@ const ROLE_COPY: Record<string, string> = {
   staff: "staff — you see internal records and can add meetings",
   external: "an external viewer — you will not see any records",
 };
+
+/** Signing in again should not be possible when you already are. */
+function useAlreadySignedIn() {
+  useEffect(() => {
+    let live = true;
+    getMe()
+      .then((m) => {
+        if (live && m?.authenticated) navigate("/app", { replace: true });
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, []);
+}
 
 function Shell({
   title, sub, children, foot,
@@ -42,7 +58,7 @@ function Shell({
       <p className="auth-side">
         <em>“Nobody reads the wiki. The wiki is a graveyard.”</em>
         <br />
-        <Link to="/app">Skip the login — try the demo workspace →</Link>
+        <Link to="/app">Open the workspace →</Link>
       </p>
     </div>
   );
@@ -54,6 +70,7 @@ function Error({ msg }: { msg: string | null }) {
 
 // ────────────────────────────────────────────────────────────── login
 export function Login() {
+  useAlreadySignedIn();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
@@ -64,7 +81,7 @@ export function Login() {
     setError(null);
     try {
       await login(email, password);
-      navigate("/app");
+      navigate("/app", { replace: true });
     } catch (e) {
       setError(errMsg(e, "could not sign in"));
     } finally {
@@ -96,6 +113,7 @@ export function Login() {
 
 // ────────────────────────────────────────────────────────────── signup
 export function SignUp() {
+  useAlreadySignedIn();
   const [company, setCompany] = useState("");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -108,7 +126,7 @@ export function SignUp() {
     setError(null);
     try {
       await signup({ company_name: company, name, email, password });
-      navigate("/app");
+      navigate("/app", { replace: true });
     } catch (e) {
       setError(errMsg(e, "could not create that workspace"));
     } finally {
@@ -265,7 +283,7 @@ export function Join({ token }: { token: string }) {
     setBusy(true);
     try {
       await acceptInvite(token, name, password);
-      navigate("/app");
+      navigate("/app", { replace: true });
     } catch {
       setBad(true);
     } finally {

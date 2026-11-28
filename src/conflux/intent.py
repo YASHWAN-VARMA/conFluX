@@ -119,13 +119,29 @@ def _tokens(text: str) -> list[str]:
     return [w for w in re.split(r"[^a-z0-9]+", text.lower()) if w]
 
 
+# Words that turn "not" into a status rather than a contrast: "not approved",
+# "not available", "not recorded" are questions, not exclusions.
+STATUS_AFTER_NEGATION = {
+    "approved", "unapproved", "decided", "available", "recorded", "found",
+    "sure", "yet", "only", "the", "a", "an", "in", "on", "at", "for", "to",
+}
+
+
 def _contrast_spans(question: str) -> list[tuple[int, int]]:
-    """Character ranges that follow a negation word: 'not atlas' → 'atlas'."""
-    spans = []
+    """Token ranges a negation actually applies to.
+
+    "not atlas" excludes Atlas. "not approved for Kestrel gateway" excludes
+    nothing — the negation is attached to a status word, not to a project.
+    """
+    words = list(re.finditer(r"[A-Za-z0-9][A-Za-z0-9'\-]*", question))
+    spans: list[tuple[int, int]] = []
     for m in CONTRAST.finditer(question):
-        tail = question[m.end():m.end() + 48]
-        stop = re.search(r"[,;.!?]|\bbut\b|\bwhat about\b|\band then\b", tail, re.I)
-        end = m.end() + (stop.start() if stop else len(tail))
+        after = question[m.end():m.end() + 60]
+        stop = re.search(r"[,;.!?]|\bbut\b|\bwhat about\b|\band then\b", after, re.I)
+        end = m.end() + (stop.start() if stop else len(after))
+        following = [w for w in words if m.end() <= w.start() < end]
+        if following and following[0].group(0).lower() in STATUS_AFTER_NEGATION:
+            continue                       # a status phrase, not a contrast
         spans.append((m.end(), end))
     return spans
 
@@ -169,7 +185,12 @@ def score_projects(con: sqlite3.Connection, question: str,
 
         if not how:
             continue
-        excluded = any(f" {w} " in negated for w in words)
+        # only a project mentioned *right after* the negation is excluded
+        excluded = False
+        if negated.strip():
+            first = words[0]
+            pos = q.find(f" {first} ")
+            excluded = pos != -1 and f" {first} " in negated
         out.append({"project_id": pid, "project_name": name, "score": score,
                     "how": how, "excluded": excluded})
 

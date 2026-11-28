@@ -52,7 +52,10 @@ export default function AppShell({
   const isAdmin = me?.user?.role === "admin";
 
   const [view, setView] = useState<View>("search");
-  const [asOf, setAsOf] = useState("2026-08-12");
+  const [asOf, setAsOf] = useState("");        // filled from the workspace's own data
+  // "" means "not filled in yet": treat it as no upper bound rather than
+  // sending an empty date to the API
+  const effectiveAsOf = asOf || "9999-12-31";
   const [question, setQuestion] = useState("");
   const [answer, setAnswer] = useState<Answer | null>(null);
   const [busy, setBusy] = useState(false);
@@ -83,20 +86,30 @@ export default function AppShell({
     getSuggestions().then((r) => setGroups(r.groups)).catch(() => {});
   }, [refreshData]);
 
+  // The as-of date is a property of the workspace, not of the demo corpus. A
+  // workbook whose records start in October has nothing to say as of an August
+  // morning, and every question would come back empty.
+  const [asOfTouched, setAsOfTouched] = useState(false);
+  useEffect(() => {
+    if (asOfTouched) return;
+    const fallback = health?.as_of_default ?? "";
+    if (fallback && fallback !== asOf) setAsOf(fallback);
+  }, [health?.as_of_default, asOfTouched, asOf]);
+
   const run = useCallback(
     async (q: string, d: string) => {
       setBusy(true);
       setError(null);
       setView("search");
       try {
-        setAnswer(await ask(q, d, isAdmin && preview ? preview : null));
+        setAnswer(await ask(q, d || effectiveAsOf, isAdmin && preview ? preview : null));
       } catch (e) {
         setError(errorText(e));
       } finally {
         setBusy(false);
       }
     },
-    [isAdmin, preview],
+    [isAdmin, preview, effectiveAsOf],
   );
 
   // deep link: /ui/app?q=…&as_of=…
@@ -105,7 +118,12 @@ export default function AppShell({
     if (booted) return;
     const q = initialQuery.get("q");
     const d = initialQuery.get("as_of");
-    if (d) setAsOf(d);
+    const requested = initialQuery.get("view");
+    if (requested && ["home", "search", "projects", "timeline", "history",
+                      "guard", "status", "bench", "workspace"].includes(requested)) {
+      setView(requested as View);
+    }
+    if (d) { setAsOf(d); setAsOfTouched(true); }
     if (q) {
       setQuestion(q);
       void run(q, d ?? "2026-08-12");
@@ -131,10 +149,11 @@ export default function AppShell({
   }, [signedIn, initialQuery]);
 
   const submit = () => {
-    if (question.trim().length >= 4) void run(question, asOf);
+    if (question.trim().length >= 4) void run(question, effectiveAsOf);
   };
 
   const switchAsOf = (d: string) => {
+    setAsOfTouched(true);
     setAsOf(d);
     if (answer) void run(answer.question, d);
   };
@@ -191,7 +210,7 @@ export default function AppShell({
               <Link to="/signup" className="btn-primary sm">Create workspace</Link>
             </>
           )}
-          <DateSelector value={asOf} onChange={switchAsOf} />
+          <DateSelector value={asOf || (health?.as_of_default ?? "")} onChange={switchAsOf} />
         </div>
       </header>
 
@@ -241,7 +260,7 @@ export default function AppShell({
               asOf={asOf} onAsOf={switchAsOf} busy={busy} onSubmit={submit} compact
               onGoWorkspace={openWorkspace}
               examples={answer ? [] : examples}
-              onExample={(q) => { setQuestion(q); void run(q, asOf); }}
+              onExample={(q) => { setQuestion(q); void run(q, effectiveAsOf); }}
             />
 
             {isAdmin && (
@@ -289,15 +308,15 @@ export default function AppShell({
           <ProjectView
             projectId={openProject.id}
             projectName={openProject.name}
-            asOf={asOf}
-            onAsk={(q) => { setQuestion(q); void run(q, asOf); }}
+            asOf={effectiveAsOf}
+            onAsk={(q) => { setQuestion(q); void run(q, effectiveAsOf); }}
           />
         )}
 
         {view === "timeline" && (
           <TimelineView
             projects={projects} projectId={timelineProject} onProject={setTimelineProject}
-            asOf={asOf}
+            asOf={effectiveAsOf}
           />
         )}
 
@@ -305,7 +324,7 @@ export default function AppShell({
           <SearchHistory onReplay={(q) => { setQuestion(q); void run(q, asOf); }} />
         )}
 
-        {view === "guard" && <DraftGuard asOf={asOf} />}
+        {view === "guard" && <DraftGuard asOf={effectiveAsOf} />}
         {view === "status" && <SystemStatus />}
         {view === "bench" && <BenchmarkView />}
 

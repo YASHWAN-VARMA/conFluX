@@ -35,13 +35,31 @@ STOPWORDS = {
 
 
 def allowed_levels(con: sqlite3.Connection, company_id: str, role: str) -> set[str]:
-    """What this viewer may see, as data. Unknown role → nothing, never everything."""
+    """What this viewer may see, as data.
+
+    An unrecognised role gets the workspace's standard-staff view, never the
+    widest one: a role name we do not know is more likely a typo than a
+    promotion. In a tenant whose only roles are its own vocabulary, that is also
+    what stops every question answering "not available".
+    """
     rows = con.execute(
         "SELECT level FROM access_rule WHERE company_id=? AND role=?",
         (company_id, role)).fetchall()
     if rows:
-        return {r[0] for r in rows}
-    return set(ROLE_ALLOWED.get(role, set()))
+        # a known role: whatever it was granted, even if that is nothing
+        return {r[0] for r in rows if r[0]}
+
+    # the canonical roles are always known, even in a database built before the
+    # matrix existed: External means "nothing", not "who are you?"
+    if role in ROLE_ALLOWED:
+        return set(ROLE_ALLOWED[role])
+
+    staff = con.execute(
+        "SELECT level FROM access_rule WHERE company_id=? AND role='Staff'",
+        (company_id,)).fetchall()
+    if staff:
+        return {r[0] for r in staff}
+    return set()
 
 
 def _dicts(cur) -> list[dict[str, Any]]:

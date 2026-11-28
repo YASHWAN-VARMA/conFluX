@@ -458,9 +458,16 @@ def health(conflux_session: str | None = Cookie(default=None)) -> dict:
                       (who["company_id"],)).fetchone()[0]
     claims = con.execute("SELECT count(*) FROM claim WHERE company_id=?",
                          (who["company_id"],)).fetchone()[0]
+    window = con.execute(
+        "SELECT MIN(ts) AS first_ts, MAX(ts) AS last_ts FROM record WHERE company_id=?",
+        (who["company_id"],)).fetchone()
     return {"ok": True, "records": row, "claims": claims,
             "model": LLM.model if LLM.usable else "(offline: template mode)",
-            "company": who["company_name"], "auth": who["auth"], "db": DB_PATH.name}
+            "company": who["company_name"], "auth": who["auth"], "db": DB_PATH.name,
+            # the reader must not have to guess a date: a workspace whose records
+            # start in October has nothing to say "as of" a hard-coded August day
+            "as_of_default": (window["last_ts"] or "")[:10] or None,
+            "first_record": (window["first_ts"] or "")[:10] or None}
 
 
 @app.get("/projects")

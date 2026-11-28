@@ -32,8 +32,9 @@ def _person(con: sqlite3.Connection, person_id: str | None) -> dict[str, Any] | 
 
 
 def _visible_claims(con: sqlite3.Connection, pid: str, role: str,
-                    as_of: str) -> list[sqlite3.Row]:
-    allowed = ROLE_ALLOWED.get(role, set())
+                    as_of: str, company_id: str = "demo") -> list[sqlite3.Row]:
+    from .retrieve import allowed_levels
+    allowed = allowed_levels(con, company_id, role)
     return con.execute(
         """SELECT c.*, r.author_id, r.kind, r.supersedes
            FROM claim c JOIN record r ON r.record_id = c.record_id
@@ -97,14 +98,14 @@ def _current(con, intent, role, question) -> Answer:
                   company_id=_company(intent))
     ans.intent["kind"] = intent.kind
     if intent.project_id:
-        ans.timeline = _timeline_rows(con, intent.project_id, role, intent.as_of)
+        ans.timeline = _timeline_rows(con, intent.project_id, role, intent.as_of, _company(intent))
         if ans.verdict in (Verdict.ABSTAIN, Verdict.UNCERTAIN):
             ans.ask_whom = _ask_whom(con, intent.project_id)
     return ans
 
 
-def _timeline_rows(con, pid, role, as_of) -> list[dict[str, Any]]:
-    rows = _visible_claims(con, pid, role, as_of)
+def _timeline_rows(con, pid, role, as_of, company_id="demo") -> list[dict[str, Any]]:
+    rows = _visible_claims(con, pid, role, as_of, company_id)
     out = []
     # chatter is evidence, not a decision event — it would bury the timeline
     for r in sorted((x for x in rows if x["status"] != "Chatter"), key=lambda x: x["ts"]):
@@ -140,11 +141,11 @@ def _previous(con, intent, role, question) -> Answer:
 def _timeline(con, intent, role, question) -> Answer:
     if not intent.project_id:
         return _empty(question, intent, role, "Which project do you mean?")
-    rows = _visible_claims(con, intent.project_id, role, intent.as_of)
+    rows = _visible_claims(con, intent.project_id, role, intent.as_of, _company(intent))
     if not rows:
         return _refuse_or_missing(con, intent, role, question)
 
-    timeline = _timeline_rows(con, intent.project_id, role, intent.as_of)
+    timeline = _timeline_rows(con, intent.project_id, role, intent.as_of, _company(intent))
     name = _project_name(con, intent.project_id)
     head = _head(rows)
     ans = Answer(verdict=Verdict.ANSWER, question=question,
@@ -170,7 +171,7 @@ def _timeline(con, intent, role, question) -> Answer:
 def _approver(con, intent, role, question) -> Answer:
     if not intent.project_id:
         return _empty(question, intent, role, "Which project do you mean?")
-    rows = _visible_claims(con, intent.project_id, role, intent.as_of)
+    rows = _visible_claims(con, intent.project_id, role, intent.as_of, _company(intent))
     head = _head(rows)
     if not head:
         return _refuse_or_missing(con, intent, role, question)
@@ -200,7 +201,7 @@ def _approver(con, intent, role, question) -> Answer:
 def _pending(con, intent, role, question) -> Answer:
     if not intent.project_id:
         return _empty(question, intent, role, "Which project do you mean?")
-    rows = _visible_claims(con, intent.project_id, role, intent.as_of)
+    rows = _visible_claims(con, intent.project_id, role, intent.as_of, _company(intent))
     if not rows:
         return _refuse_or_missing(con, intent, role, question)
 
@@ -244,7 +245,7 @@ def _preflight(con, intent, role, question) -> Answer:
     if base.verdict != Verdict.ANSWER:
         return base
 
-    rows = _visible_claims(con, intent.project_id, role, intent.as_of)
+    rows = _visible_claims(con, intent.project_id, role, intent.as_of, _company(intent))
     head = _head(rows)
     warnings = []
     stale = [r for r in rows if r["status"] == "Chatter" and r["value"] != head["value"]]
@@ -314,7 +315,7 @@ def _check(con, intent, role, question) -> Answer:
         return ans
 
     # does the claimed value appear among the rejected / stale variants?
-    rows = _visible_claims(con, intent.project_id, role, intent.as_of)
+    rows = _visible_claims(con, intent.project_id, role, intent.as_of, _company(intent))
     hit = next((r for r in rows if norm(r["value"] or "") == norm(claimed)
                 and r["status"] != "Approved"), None)
     if hit:
@@ -345,14 +346,14 @@ def _search(con, intent, role, question) -> Answer:
                            "WHERE company_id=?", (company_id,)).fetchall()
     rows = []
     for p in projects:
-        head = _head(_visible_claims(con, p["project_id"], role, intent.as_of))
+        head = _head(_visible_claims(con, p["project_id"], role, intent.as_of, _company(intent)))
         if not head or head["attribute"] != attribute:
             continue
         rows.append({"project_id": p["project_id"], "project": p["project_name"],
                      "value": head["value"], "record_id": head["record_id"],
                      "visible": True})
     hidden = sum(1 for p in projects
-                 if not _visible_claims(con, p["project_id"], role, intent.as_of))
+                 if not _visible_claims(con, p["project_id"], role, intent.as_of, _company(intent)))
     matches = [r for r in rows if (r["value"] or "").lower() in q]
     ans = Answer(verdict=Verdict.ANSWER, question=question, attribute=attribute,
                  as_of=intent.as_of, role=role, items=rows,
@@ -378,11 +379,11 @@ def _dossier(con, intent, role, question) -> Answer:
     base = _current(con, intent, role, question)
     if base.verdict == Verdict.REFUSE:
         return base
-    rows = _visible_claims(con, intent.project_id, role, intent.as_of)
+    rows = _visible_claims(con, intent.project_id, role, intent.as_of, _company(intent))
     head = _head(rows)
     pending = [r for r in rows if r["status"] in ("Draft", "Unapproved")
                and r["value"] != (head["value"] if head else None)]
-    base.timeline = _timeline_rows(con, intent.project_id, role, intent.as_of)
+    base.timeline = _timeline_rows(con, intent.project_id, role, intent.as_of, _company(intent))
     base.items = [{"record_id": r["record_id"], "value": r["value"], "status": r["status"]}
                   for r in pending]
     name = _project_name(con, intent.project_id)
@@ -404,7 +405,8 @@ def _refuse_or_missing(con, intent, role, question) -> Answer:
     """Distinguish 'you may not see it' from 'it is not there' internally only."""
     total = con.execute("SELECT count(*) FROM record WHERE project_id=?",
                         (intent.project_id,)).fetchone()[0]
-    allowed = ROLE_ALLOWED.get(role, set())
+    from .retrieve import allowed_levels
+    allowed = allowed_levels(con, _company(intent), role)
     visible = con.execute(
         "SELECT count(*) FROM record WHERE project_id=? AND visibility IN (%s)"
         % ",".join("?" * len(allowed)), (intent.project_id, *allowed)).fetchone()[0] \

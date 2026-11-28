@@ -47,7 +47,7 @@ export default function App() {
     case "/reset":  return <Reset token={token} />;
     case "/join":   return <Join token={token} />;
     default:
-      return <Landing />;
+      return <Landing me={me} />;
   }
 }
 

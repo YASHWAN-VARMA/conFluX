@@ -12,10 +12,11 @@ export function currentPath(): string {
   return rest === "" || rest === "/" ? "/" : rest;
 }
 
-export function navigate(to: string): void {
+export function navigate(to: string, opts: { replace?: boolean } = {}): void {
   const target = `${BASE}${to === "/" ? "/" : to}`;
   if (window.location.pathname + window.location.search === target) return;
-  window.history.pushState({}, "", target);
+  if (opts.replace) window.history.replaceState({}, "", target);
+  else window.history.pushState({}, "", target);
   window.dispatchEvent(new PopStateEvent("popstate"));
 }
 

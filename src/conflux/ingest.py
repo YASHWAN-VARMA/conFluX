@@ -230,24 +230,48 @@ def _clean(value) -> str | None:
 
 
 def _frames(path: Path) -> tuple[dict[str, pd.DataFrame], dict]:
-    """Read every recognised sheet and rename its columns to our vocabulary."""
+    """Read every recognised sheet and rename its columns to our vocabulary.
+
+    Two passes: projects first (their ids are the join key), then everything
+    else, which lets an unnamed foreign-key column be found by its values.
+    """
     from . import schema_map
 
     xl = pd.ExcelFile(path)
     frames: dict[str, pd.DataFrame] = {}
     report: dict[str, dict] = {}
-    for entity in schema_map.SHEET_ALIASES:
+    claimed: set[str] = set()
+    project_ids: set[str] = set()
+
+    def load(entity: str):
         sheet = schema_map.resolve_sheet(xl.sheet_names, entity)
-        if sheet is None:
+        if sheet is None or sheet in claimed:
+            return None, None
+        claimed.add(sheet)
+        return sheet, pd.read_excel(path, sheet_name=sheet)
+
+    sheet, df = load("projects")
+    if df is not None:
+        mapping, unmapped, inferred = schema_map.map_columns(df, "projects")
+        if "project_id" in mapping:
+            project_ids = {str(v).strip() for v in df[mapping["project_id"]].dropna()}
+        if not schema_map.missing_required("projects", mapping):
+            frames["projects"] = df.rename(columns={v: k for k, v in mapping.items()})
+            report["projects"] = {"sheet": sheet, "columns": mapping,
+                                  "unmapped_columns": unmapped,
+                                  "inferred": inferred, "rows": int(df.shape[0])}
+
+    for entity in ("people", "documents", "messages", "tasks", "meetings"):
+        sheet, df = load(entity)
+        if df is None:
             continue
-        df = pd.read_excel(path, sheet_name=sheet)
-        mapping, unmapped = schema_map.map_columns(list(df.columns), entity)
+        mapping, unmapped, inferred = schema_map.map_columns(df, entity, project_ids)
         if schema_map.missing_required(entity, mapping):
             continue
-        renamed = df.rename(columns={v: k for k, v in mapping.items()})
-        frames[entity] = renamed
+        frames[entity] = df.rename(columns={v: k for k, v in mapping.items()})
         report[entity] = {"sheet": sheet, "columns": mapping,
-                          "unmapped_columns": unmapped, "rows": int(df.shape[0])}
+                          "unmapped_columns": unmapped, "inferred": inferred,
+                          "rows": int(df.shape[0])}
     return frames, report
 
 
@@ -439,6 +463,12 @@ def seed_access_rules(con: sqlite3.Connection, company_id: str,
             for role, levels in rules.items() for level in levels]
     con.executemany(
         "INSERT OR IGNORE INTO access_rule (company_id, role, level) VALUES (?,?,?)", rows)
+    # a role that is known but granted nothing needs a marker row: otherwise it
+    # is indistinguishable from a role we have never heard of, and would inherit
+    # the staff fallback.
+    con.executemany(
+        "INSERT OR IGNORE INTO access_rule (company_id, role, level) VALUES (?,?,'')",
+        [(company_id, role) for role, levels in rules.items() if not levels])
     con.commit()
     return len(rows)
 

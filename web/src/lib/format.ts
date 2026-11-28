@@ -21,9 +21,11 @@ export function fmtDate(iso: string | null | undefined): string {
   return d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
 }
 
-/** Tenant ids are namespaced (`acme-D003`). Show the part a human reads. */
-export const shortId = (id: string): string =>
-  id.replace(/^[a-z0-9]*(?:-[a-z0-9]+)*-(?=[DNTPM]\d)/, "");
+/** Tenant ids are namespaced (`acme-D003`, `acme-PRJ-102`). Show the readable tail. */
+export const shortId = (id: string): string => {
+  const m = id.match(/([A-Z]{1,4}-?\d{1,4})$/);
+  return m ? m[1] : id;
+};
 
 /** Neutral wording shared by refuse and abstain, so the two are indistinguishable. */
 export const UNAVAILABLE_TEXT =

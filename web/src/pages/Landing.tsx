@@ -1,5 +1,6 @@
 import Link from "../components/Link";
 import StarfieldOCluster from "../components/StarfieldOCluster";
+import type { Me } from "../types";
 
 const STATS = [
   ["670", "records ingested"],
@@ -21,7 +22,8 @@ const STEPS = [
   ["Cite", "Every claim carries a record id and a verbatim quote. What lost — the draft, the rumour, the rejected alternative — stays visible underneath."],
 ];
 
-export default function Landing() {
+export default function Landing({ me }: { me: Me | null }) {
+  const signedIn = Boolean(me?.authenticated);
   return (
     <div className="site">
       <StarfieldOCluster dim />
@@ -37,8 +39,17 @@ export default function Landing() {
           <a href="#honesty">What it won&apos;t do</a>
         </nav>
         <div className="site-actions">
-          <Link to="/login" className="link-quiet">Sign in</Link>
-          <Link to="/signup" className="btn-ghost">Create workspace</Link>
+          {signedIn ? (
+            <>
+              <span className="company-tag">{me?.company.name}</span>
+              <Link to="/app" className="btn-primary">Open workspace</Link>
+            </>
+          ) : (
+            <>
+              <Link to="/login" className="link-quiet">Sign in</Link>
+              <Link to="/signup" className="btn-ghost">Create workspace</Link>
+            </>
+          )}
         </div>
       </header>
 
@@ -57,10 +68,14 @@ export default function Landing() {
 
           <div className="hero-ctas">
             <Link to="/app" className="btn-primary xl" data-ring-anchor>
-              Open the live demo
+              {signedIn ? "Open your workspace" : "Open the live demo"}
               <span aria-hidden="true">→</span>
             </Link>
-            <Link to="/signup" className="btn-ghost xl">Create a workspace</Link>
+            {signedIn ? (
+              <Link to="/app?view=workspace" className="btn-ghost xl">Upload records</Link>
+            ) : (
+              <Link to="/signup" className="btn-ghost xl">Create a workspace</Link>
+            )}
           </div>
           <p className="micro">
             Read-only demo, no signup. Runs on the organiser&apos;s dataset — 20 projects,

@@ -88,6 +88,9 @@ export interface Health {
   company?: string;
   auth?: string;
   db?: string;
+  /** latest record in this workspace — the UI must not invent a date */
+  as_of_default?: string | null;
+  first_record?: string | null;
 }
 
 export interface Project {
