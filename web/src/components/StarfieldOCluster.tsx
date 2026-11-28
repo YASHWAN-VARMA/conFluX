@@ -1,12 +1,10 @@
 import { useEffect, useRef } from "react";
 
-/* StarfieldOCluster — ported to TypeScript from the reference build.
-   A full-screen canvas behind the hero: a ring of ~220 stars plus ambient
-   micro-stars, with cursor repel and swirl. It anchors to whichever element
-   carries [data-ring-anchor], so the ring frames that element.
-
-   We never expand it on the landing page (there is no search bar there), so it
-   stays a calm backdrop rather than a blast effect. */
+/* StarfieldOCluster — a ring of stars plus ambient micro-stars on a canvas behind
+   the hero. It is still at rest. Motion only happens in response to the cursor
+   (stars part and swirl as it passes, then spring back) and the loop stops as
+   soon as everything has settled, so nothing animates on its own.
+   It anchors to whichever element carries [data-ring-anchor]. */
 
 interface Star {
   x: number; y: number; r: number;
@@ -31,7 +29,7 @@ export default function StarfieldOCluster({
     if (!cx) return;
     const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-    let w = 0, h = 0, raf = 0, last = 0, first = true;
+    let w = 0, h = 0, raf = 0, last = 0, first = true, running = false;
     let anchor: Element | null = null;
     const mouse = { x: -9999, y: -9999, tx: -9999, ty: -9999 };
 
@@ -69,7 +67,8 @@ export default function StarfieldOCluster({
       cx.setTransform(d, 0, 0, d, 0, 0);
     };
 
-    const frame = (t: number) => {
+    const frame = (t: number): boolean => {
+      let busy = false;
       const dt = Math.min(t - last || 16.7, 40);
       last = t;
       const k = dt / 16.67;
@@ -101,28 +100,23 @@ export default function StarfieldOCluster({
         const m = 1 - Math.pow(0.8, k);
         mouse.x += (mouse.tx - mouse.x) * m;
         mouse.y += (mouse.ty - mouse.y) * m;
+        if (Math.abs(mouse.tx - mouse.x) + Math.abs(mouse.ty - mouse.y) > 0.5) busy = true;
       }
+      if (Math.abs(tcx - geo.cx) + Math.abs(tcy - geo.cy) + Math.abs(R0 - geo.rx) > 0.3) busy = true;
 
-      cx.fillStyle = "#050816";
-      cx.fillRect(0, 0, w, h);
+      cx.clearRect(0, 0, w, h);
 
       for (const a of ambient) {
-        if (!still) {
-          a.y -= 0.00004 * 16 * k;
-          a.x += 0.00002 * 5 * k;
-          if (a.y < 0) a.y = 1;
-          if (a.x > 1) a.x = 0;
-        }
         const px = a.x * w;
         const py = a.y * h;
-        const o = (0.22 + 0.5 * Math.abs(Math.sin(t * 0.0012 + a.r * 6))) * 0.9;
-        cx.fillStyle = `rgba(200,225,255,${o.toFixed(3)})`;
+        const o = 0.2 + 0.28 * Math.min(1, a.r / 1.4);
+        cx.fillStyle = `rgba(166,166,166,${o.toFixed(3)})`;
         cx.beginPath();
         cx.arc(px, py, a.r * 0.9, 0, 6.2832);
         cx.fill();
       }
 
-      const rot = still ? 0 : t * 0.00003;
+      const rot = 0;
       const damp = Math.pow(0.88, k);
       const dimK = dim ? 0.62 : 1;
       const sprK = 0.014 * (0.2 + 0.8 * Math.min(1, t / 1000));
@@ -154,46 +148,51 @@ export default function StarfieldOCluster({
           s.vy = (s.vy + ay * k) * damp;
           s.x += s.vx * k;
           s.y += s.vy * k;
+          if (Math.abs(s.vx) + Math.abs(s.vy) + Math.abs(tx - s.x) + Math.abs(ty - s.y) > 0.08) busy = true;
         } else {
           s.x = tx; s.y = ty;
         }
 
-        const o = Math.min(1, 0.4 + 0.6 * Math.abs(Math.sin((s.ph ?? 0) + t * (s.tw ?? 0.002)))) * dimK;
-        if (s.cyan) {
-          cx.fillStyle = `rgba(125,211,252,${(o * 0.14).toFixed(3)})`;
-          cx.beginPath(); cx.arc(s.x, s.y, s.r * 3.2, 0, 6.2832); cx.fill();
-          cx.fillStyle = `rgba(160,228,255,${o.toFixed(3)})`;
-        } else {
-          cx.fillStyle = `rgba(255,255,255,${o.toFixed(3)})`;
-        }
+        const o = Math.min(1, 0.45 + 0.4 * Math.abs(Math.sin(s.ph ?? 0))) * dimK;
+        cx.fillStyle = s.cyan ? `rgba(230,230,230,${o.toFixed(3)})` : `rgba(166,166,166,${o.toFixed(3)})`;
         cx.beginPath();
         cx.arc(s.x, s.y, s.r, 0, 6.2832);
         cx.fill();
       }
 
       first = false;
+      return busy;
     };
+
+    // draw once, then only keep animating while something is still moving
+    const loop = (t: number) => {
+      if (frame(t)) {
+        raf = requestAnimationFrame(loop);
+      } else {
+        running = false;
+      }
+    };
+    const wake = () => {
+      if (still || running) return;
+      running = true;
+      last = 0;
+      raf = requestAnimationFrame(loop);
+    };
+    const redraw = () => { size(); first = true; frame(16); wake(); };
+    const onMove = (ev: MouseEvent) => { mouse.tx = ev.clientX; mouse.ty = ev.clientY; wake(); };
+    const onLeave = () => { mouse.tx = -9999; mouse.ty = -9999; wake(); };
 
     size();
-    const loop = (t: number) => {
-      frame(t);
-      raf = requestAnimationFrame(loop);
-    };
-    const onMove = (ev: MouseEvent) => { mouse.tx = ev.clientX; mouse.ty = ev.clientY; };
-    const onLeave = () => { mouse.tx = -9999; mouse.ty = -9999; };
-
-    if (still) {
-      frame(16);
-    } else {
-      raf = requestAnimationFrame(loop);
-    }
-    window.addEventListener("resize", size);
+    frame(16);
+    window.addEventListener("resize", redraw);
+    window.addEventListener("scroll", wake, { passive: true });
     window.addEventListener("mousemove", onMove);
     document.addEventListener("mouseleave", onLeave);
 
     return () => {
       cancelAnimationFrame(raf);
-      window.removeEventListener("resize", size);
+      window.removeEventListener("resize", redraw);
+      window.removeEventListener("scroll", wake);
       window.removeEventListener("mousemove", onMove);
       document.removeEventListener("mouseleave", onLeave);
     };
