@@ -463,6 +463,13 @@ def health(conflux_session: str | None = Cookie(default=None)) -> dict:
         (who["company_id"],)).fetchone()
     return {"ok": True, "records": row, "claims": claims,
             "model": LLM.attempts()[0][2] if LLM.usable else "(offline: template mode)",
+            # what answers if the primary provider dies: the backup provider's
+            # first model, else the primary's own spare
+            "fallback_model": (
+                LLM.model2 if LLM.backup_ok
+                else (LLM.fallbacks[0] if LLM.fallbacks else None)) if LLM.usable else None,
+            "fallback_provider": ("secondary" if LLM.backup_ok else
+                                  ("primary" if LLM.fallbacks else None)),
             "company": who["company_name"], "auth": who["auth"], "db": DB_PATH.name,
             # the reader must not have to guess a date: a workspace whose records
             # start in October has nothing to say "as of" a hard-coded August day
