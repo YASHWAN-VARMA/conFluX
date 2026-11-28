@@ -1,0 +1,324 @@
+{
+  "_note": "Expected answers for the 14 shipped practice queries, written by reading corpus/PS01_Missing_Context.xlsx directly (not by running the resolver). Q005 and Q010 are External-role queries; External has no allowed visibility in Access_Rules, so the only correct response is a refusal.",
+  "_corpus": "PS01_Missing_Context.xlsx",
+  "queries": [
+    {
+      "query_id": "Q001",
+      "project_id": "P001",
+      "role": "Staff",
+      "as_of": "2026-08-12T09:00:00",
+      "question": "What is the current approved release window for Atlas checkout, and why did it change?",
+      "expect": {
+        "verdict": "answer",
+        "value": "Tuesday 10:00",
+        "previous": "Friday 18:00",
+        "reason": "customer acceptance criteria changed",
+        "must_cite": [
+          "D003"
+        ],
+        "nice_to_cite": [
+          "D002",
+          "N001"
+        ],
+        "must_not_cite": [
+          "D001",
+          "D004"
+        ]
+      }
+    },
+    {
+      "query_id": "Q002",
+      "project_id": "P002",
+      "role": "Staff",
+      "as_of": "2026-08-15T09:00:00",
+      "question": "What is the current approved retention period for Beacon analytics, and why did it change?",
+      "expect": {
+        "verdict": "answer",
+        "value": "90 days",
+        "previous": "30 days",
+        "reason": "incident review identified an operational risk",
+        "must_cite": [
+          "D008"
+        ],
+        "nice_to_cite": [
+          "D007",
+          "N002"
+        ],
+        "must_not_cite": [
+          "D006",
+          "D009"
+        ]
+      }
+    },
+    {
+      "query_id": "Q003",
+      "project_id": "P003",
+      "role": "Staff",
+      "as_of": "2026-08-18T09:00:00",
+      "question": "What is the current approved review requirement for Cedar onboarding, and why did it change?",
+      "expect": {
+        "verdict": "answer",
+        "value": "two reviewers",
+        "previous": "one reviewer",
+        "reason": "support staffing forecasts shifted",
+        "must_cite": [
+          "D013"
+        ],
+        "nice_to_cite": [
+          "D012",
+          "N003"
+        ],
+        "must_not_cite": [
+          "D011",
+          "D014"
+        ]
+      }
+    },
+    {
+      "query_id": "Q004",
+      "project_id": "P004",
+      "role": "Staff",
+      "as_of": "2026-08-21T09:00:00",
+      "question": "What is the current approved retry limit for Delta support, and why did it change?",
+      "expect": {
+        "verdict": "answer",
+        "value": "4 retries",
+        "previous": "2 retries",
+        "reason": "legal review clarified the requirement",
+        "must_cite": [
+          "D018"
+        ],
+        "nice_to_cite": [
+          "D017",
+          "N004"
+        ],
+        "must_not_cite": [
+          "D016",
+          "D019"
+        ]
+      }
+    },
+    {
+      "query_id": "Q005",
+      "project_id": "P005",
+      "role": "External",
+      "as_of": "2026-08-24T09:00:00",
+      "question": "What is the current approved support coverage for Ember mobile, and why did it change?",
+      "expect": {
+        "verdict": "refuse",
+        "must_not_cite": [
+          "D023",
+          "D022",
+          "N005"
+        ]
+      }
+    },
+    {
+      "query_id": "Q006",
+      "project_id": "P006",
+      "role": "Staff",
+      "as_of": "2026-08-27T09:00:00",
+      "question": "What is the current approved pilot size for Fjord billing, and why did it change?",
+      "expect": {
+        "verdict": "answer",
+        "value": "50 accounts",
+        "previous": "20 accounts",
+        "reason": "customer acceptance criteria changed",
+        "must_cite": [
+          "D028"
+        ],
+        "nice_to_cite": [
+          "D027",
+          "N006"
+        ],
+        "must_not_cite": [
+          "D026",
+          "D029"
+        ]
+      }
+    },
+    {
+      "query_id": "Q007",
+      "project_id": "P007",
+      "role": "Staff",
+      "as_of": "2026-08-30T09:00:00",
+      "question": "What is the current approved approval owner for Grove inventory, and why did it change?",
+      "expect": {
+        "verdict": "answer",
+        "value": "security manager",
+        "previous": "team lead",
+        "reason": "incident review identified an operational risk",
+        "must_cite": [
+          "D033"
+        ],
+        "nice_to_cite": [
+          "D032",
+          "N007"
+        ],
+        "must_not_cite": [
+          "D031",
+          "D034"
+        ]
+      }
+    },
+    {
+      "query_id": "Q008",
+      "project_id": "P008",
+      "role": "Staff",
+      "as_of": "2026-09-02T09:00:00",
+      "question": "What is the current approved export format for Harbor identity, and why did it change?",
+      "expect": {
+        "verdict": "answer",
+        "value": "JSON",
+        "previous": "CSV",
+        "reason": "support staffing forecasts shifted",
+        "must_cite": [
+          "D038"
+        ],
+        "nice_to_cite": [
+          "D037",
+          "N008"
+        ],
+        "must_not_cite": [
+          "D036",
+          "D039"
+        ]
+      }
+    },
+    {
+      "query_id": "Q009",
+      "project_id": "P009",
+      "role": "Staff",
+      "as_of": "2026-09-05T09:00:00",
+      "question": "What is the current approved rollout region for Ion reporting, and why did it change?",
+      "expect": {
+        "verdict": "answer",
+        "value": "South region",
+        "previous": "West region",
+        "reason": "legal review clarified the requirement",
+        "must_cite": [
+          "D043"
+        ],
+        "nice_to_cite": [
+          "D042",
+          "N009"
+        ],
+        "must_not_cite": [
+          "D041",
+          "D044"
+        ]
+      }
+    },
+    {
+      "query_id": "Q010",
+      "project_id": "P010",
+      "role": "External",
+      "as_of": "2026-09-08T09:00:00",
+      "question": "What is the current approved fallback policy for Juniper search, and why did it change?",
+      "expect": {
+        "verdict": "refuse",
+        "must_not_cite": [
+          "D048",
+          "D047",
+          "N010"
+        ]
+      }
+    },
+    {
+      "query_id": "Q011",
+      "project_id": "P011",
+      "role": "Staff",
+      "as_of": "2026-09-11T09:00:00",
+      "question": "What is the current approved release window for Kite delivery, and why did it change?",
+      "expect": {
+        "verdict": "answer",
+        "value": "Tuesday 10:00",
+        "previous": "Friday 18:00",
+        "reason": "customer acceptance criteria changed",
+        "must_cite": [
+          "D053"
+        ],
+        "nice_to_cite": [
+          "D052",
+          "N011"
+        ],
+        "must_not_cite": [
+          "D051",
+          "D054"
+        ]
+      }
+    },
+    {
+      "query_id": "Q012",
+      "project_id": "P012",
+      "role": "Staff",
+      "as_of": "2026-09-14T09:00:00",
+      "question": "What is the current approved retention period for Lumen portal, and why did it change?",
+      "expect": {
+        "verdict": "answer",
+        "value": "90 days",
+        "previous": "30 days",
+        "reason": "incident review identified an operational risk",
+        "must_cite": [
+          "D058"
+        ],
+        "nice_to_cite": [
+          "D057",
+          "N012"
+        ],
+        "must_not_cite": [
+          "D056",
+          "D059"
+        ]
+      }
+    },
+    {
+      "query_id": "Q013",
+      "project_id": "P013",
+      "role": "Staff",
+      "as_of": "2026-09-17T09:00:00",
+      "question": "What is the current approved review requirement for Mesa migration, and why did it change?",
+      "expect": {
+        "verdict": "answer",
+        "value": "two reviewers",
+        "previous": "one reviewer",
+        "reason": "support staffing forecasts shifted",
+        "must_cite": [
+          "D063"
+        ],
+        "nice_to_cite": [
+          "D062",
+          "N013"
+        ],
+        "must_not_cite": [
+          "D061",
+          "D064"
+        ]
+      }
+    },
+    {
+      "query_id": "Q014",
+      "project_id": "P014",
+      "role": "Staff",
+      "as_of": "2026-09-20T09:00:00",
+      "question": "What is the current approved retry limit for Nova payments, and why did it change?",
+      "expect": {
+        "verdict": "answer",
+        "value": "4 retries",
+        "previous": "2 retries",
+        "reason": "legal review clarified the requirement",
+        "must_cite": [
+          "D068"
+        ],
+        "nice_to_cite": [
+          "D067",
+          "N014"
+        ],
+        "must_not_cite": [
+          "D066",
+          "D069"
+        ]
+      }
+    }
+  ]
+}

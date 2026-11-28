@@ -1,0 +1,25 @@
+# Verified on macOS 26.5.2 / arm64 / Python 3.14.5 — every pin below installed and imported.
+# pip install -r requirements.txt
+# After installing, run `pip freeze > requirements.lock.txt` and commit THAT for reproducibility.
+
+# --- web layer
+fastapi==0.165.0
+uvicorn[standard]==0.54.0
+pydantic==2.14.4
+python-dotenv==1.2.4
+
+# --- LLM client: ONE client, four providers (Groq / Gemini / OpenRouter / Ollama)
+#     all four speak the OpenAI chat-completions API, so base_url is the only difference
+openai==3.60.0
+
+# --- data
+pandas==3.1.1
+openpyxl==3.1.5
+numpy==2.5.5
+
+# --- local embeddings + reranker (ONNX, no torch, ~152 MB of model cache)
+fastembed==0.9.1
+onnxruntime==1.32.0
+
+# --- answer schema validation
+jsonschema==4.26.0

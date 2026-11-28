@@ -1,0 +1,432 @@
+"""Intent → answer. One function per question type, all returning the same object.
+
+The UI never special-cases a question: everything comes back as an `Answer` with
+a verdict, a sentence, citations and (where it applies) a timeline or a table.
+"""
+from __future__ import annotations
+
+import sqlite3
+from typing import Any, Callable
+
+from .config import AUTHORITY, ROLE_ALLOWED
+from .intent import Intent, parse
+from .resolve import REFUSAL, resolve
+from .schema import Answer, Citation, Verdict
+
+
+# ─────────────────────────────────────────────────────────── shared helpers
+def _project_name(con: sqlite3.Connection, pid: str) -> str:
+    row = con.execute("SELECT project_name FROM project WHERE project_id=?", (pid,)).fetchone()
+    return row["project_name"] if row else pid
+
+
+def _person(con: sqlite3.Connection, person_id: str | None) -> dict[str, Any] | None:
+    if not person_id:
+        return None
+    row = con.execute("SELECT name, role, team FROM person WHERE person_id=?",
+                      (person_id,)).fetchone()
+    return {"person_id": person_id, "name": row["name"], "role": row["role"],
+            "team": row["team"]} if row else None
+
+
+def _visible_claims(con: sqlite3.Connection, pid: str, role: str,
+                    as_of: str) -> list[sqlite3.Row]:
+    allowed = ROLE_ALLOWED.get(role, set())
+    return con.execute(
+        """SELECT c.*, r.author_id, r.kind, r.supersedes
+           FROM claim c JOIN record r ON r.record_id = c.record_id
+           WHERE c.project_id=? AND c.ts<=? AND c.visibility IN (%s)
+           ORDER BY c.ts""" % ",".join("?" * len(allowed)),
+        (pid, as_of, *allowed)).fetchall() if allowed else []
+
+
+def _head(rows: list[sqlite3.Row]) -> sqlite3.Row | None:
+    approved = [r for r in rows if r["status"] == "Approved"]
+    return max(approved, key=lambda r: r["ts"]) if approved else None
+
+
+def _cite(row: sqlite3.Row, role_in_answer: str) -> Citation:
+    kind = {"document": "document", "meeting": "meeting"}.get(row["kind"], "record")
+    return Citation(row["record_id"], kind, row["status"],
+                    _quote(row), role_in_answer)
+
+
+def _quote(row: sqlite3.Row) -> str:
+    return (row["value"] or "") if row["kind"] == "message" else (row["value"] or "")
+
+
+def _ask_whom(con: sqlite3.Connection, pid: str) -> list[dict[str, Any]]:
+    """When the record has no answer, name the people who own it."""
+    out: list[dict[str, Any]] = []
+    for row in con.execute(
+            """SELECT DISTINCT r.author_id FROM claim c JOIN record r
+               ON r.record_id=c.record_id WHERE c.project_id=?""", (pid,)):
+        p = _person(con, row["author_id"])
+        if p:
+            out.append({**p, "why": "authored the decision records for this project"})
+    for row in con.execute("SELECT chair_id FROM record WHERE project_id=? AND kind='meeting'",
+                           (pid,)):
+        p = _person(con, row["chair_id"])
+        if p and all(x["person_id"] != p["person_id"] for x in out):
+            out.append({**p, "why": "chaired the review meeting"})
+    return out[:3]
+
+
+def _empty(question: str, intent: Intent, role: str, text: str,
+           verdict: Verdict = Verdict.ABSTAIN) -> Answer:
+    return Answer(verdict=verdict, question=question, project_id=intent.project_id,
+                  attribute=intent.attribute, as_of=intent.as_of, role=role,
+                  text=text, intent={"kind": intent.kind, "parser": intent.parser})
+
+
+# ─────────────────────────────────────────────────────────── handlers
+def _current(con, intent, role, question) -> Answer:
+    ans = resolve(con, question, role, as_of=intent.as_of,
+                  project_id=intent.project_id, attribute=intent.attribute)
+    ans.intent["kind"] = intent.kind
+    if intent.project_id:
+        ans.timeline = _timeline_rows(con, intent.project_id, role, intent.as_of)
+        if ans.verdict in (Verdict.ABSTAIN, Verdict.UNCERTAIN):
+            ans.ask_whom = _ask_whom(con, intent.project_id)
+    return ans
+
+
+def _timeline_rows(con, pid, role, as_of) -> list[dict[str, Any]]:
+    rows = _visible_claims(con, pid, role, as_of)
+    out = []
+    # chatter is evidence, not a decision event — it would bury the timeline
+    for r in sorted((x for x in rows if x["status"] != "Chatter"), key=lambda x: x["ts"]):
+        out.append({"at": r["ts"][:10], "value": r["value"], "status": r["status"],
+                    "record_id": r["record_id"], "reason": r["reason"],
+                    "replaces": r["replaced_value"]})
+    return out
+
+
+def _previous(con, intent, role, question) -> Answer:
+    ans = _current(con, intent, role, question)
+    if ans.verdict == Verdict.ANSWER and ans.previous_value:
+        current = ans.value
+        # the question asked for the earlier value, so that is the answer
+        ans.value, ans.previous_value = ans.previous_value, current
+        ans.text = (f"Before the change, the approved {ans.attribute} for "
+                    f"{_project_name(con, ans.project_id)} was {ans.value}. "
+                    f"It became {current} because {ans.reason}.")
+        ans.items = [
+            {"label": "before", "value": ans.value, "status": "Superseded",
+             "record_id": next((c.record_id for c in ans.citations
+                                if c.role_in_answer == "previous"), None)},
+            {"label": "current", "value": current, "status": "Approved",
+             "record_id": ans.citations[0].record_id if ans.citations else None},
+        ]
+    elif ans.verdict == Verdict.ANSWER:
+        ans.text = (f"The approved {ans.attribute} for "
+                    f"{_project_name(con, ans.project_id)} has never been revised — "
+                    f"it has been {ans.value} since it was approved.")
+    return ans
+
+
+def _timeline(con, intent, role, question) -> Answer:
+    if not intent.project_id:
+        return _empty(question, intent, role, "Which project do you mean?")
+    rows = _visible_claims(con, intent.project_id, role, intent.as_of)
+    if not rows:
+        return _refuse_or_missing(con, intent, role, question)
+
+    timeline = _timeline_rows(con, intent.project_id, role, intent.as_of)
+    name = _project_name(con, intent.project_id)
+    head = _head(rows)
+    ans = Answer(verdict=Verdict.ANSWER, question=question,
+                 project_id=intent.project_id, attribute=(head["attribute"] if head else None),
+                 as_of=intent.as_of, role=role, timeline=timeline,
+                 intent={"kind": "timeline", "parser": intent.parser})
+    changes = [t for t in timeline if t["status"] == "Approved"]
+    if len(changes) >= 2:
+        parts = " → ".join(f"{t['value']} ({t['at']})" for t in changes)
+        ans.text = f"{name} has {len(changes)} approved values on record: {parts}."
+        ans.value = head["value"] if head else None
+        ans.reason = head["reason"] if head else None
+        ans.citations = [_cite(r, "current" if r is head else "previous")
+                         for r in rows if r["status"] == "Approved"]
+    else:
+        ans.text = f"{name} has a single approved record and no revisions."
+        ans.value = changes[0]["value"] if changes else None
+        ans.citations = [_cite(r, "current") for r in rows if r["status"] == "Approved"]
+    ans.confidence = 1.0
+    return ans
+
+
+def _approver(con, intent, role, question) -> Answer:
+    if not intent.project_id:
+        return _empty(question, intent, role, "Which project do you mean?")
+    rows = _visible_claims(con, intent.project_id, role, intent.as_of)
+    head = _head(rows)
+    if not head:
+        return _refuse_or_missing(con, intent, role, question)
+
+    person = _person(con, head["author_id"])
+    ratified = [r for r in rows if r["status"] == "Ratified"]
+    chair = _person(con, ratified[0]["author_id"]) if ratified else None
+    name = _project_name(con, head["project_id"])
+
+    ans = Answer(verdict=Verdict.ANSWER, question=question, project_id=intent.project_id,
+                 attribute=head["attribute"], value=(person["name"] if person else head["author_id"]),
+                 as_of=intent.as_of, role=role,
+                 intent={"kind": "approver", "parser": intent.parser})
+    who = person["name"] if person else head["author_id"]
+    ans.text = (f"{who} approved the {head['attribute']} for {name} "
+                f"on {head['ts'][:10]} ({head['record_id']}).")
+    if chair:
+        ans.text += f" It was confirmed in the review chaired by {chair['name']}."
+    ans.citations = [_cite(head, "current")]
+    if ratified:
+        ans.citations.append(_cite(ratified[0], "rationale"))
+    ans.ask_whom = [x for x in [person, chair] if x]
+    ans.confidence = 1.0
+    return ans
+
+
+def _pending(con, intent, role, question) -> Answer:
+    if not intent.project_id:
+        return _empty(question, intent, role, "Which project do you mean?")
+    rows = _visible_claims(con, intent.project_id, role, intent.as_of)
+    if not rows:
+        return _refuse_or_missing(con, intent, role, question)
+
+    head = _head(rows)
+    open_items = [r for r in rows
+                  if r["status"] in ("Draft", "Unapproved", "Chatter")
+                  and r["value"] != (head["value"] if head else None)]
+    name = _project_name(con, intent.project_id)
+
+    ans = Answer(verdict=Verdict.ANSWER, question=question, project_id=intent.project_id,
+                 attribute=(head["attribute"] if head else None),
+                 value=(head["value"] if head else None),
+                 as_of=intent.as_of, role=role,
+                 intent={"kind": "pending", "parser": intent.parser})
+    if not open_items:
+        ans.text = f"Nothing is pending for {name}: every variant on record is either " \
+                   f"approved or superseded."
+    else:
+        seen = {}
+        for r in open_items:
+            seen.setdefault((r["value"], r["status"]), r["record_id"])
+        desc = ", ".join(f"{v} ({s.lower()}, {rid})" for (v, s), rid in seen.items())
+        ans.text = (f"Not approved for {name}: {desc}. The approved value remains "
+                    f"{head['value'] if head else 'undecided'}.")
+        ans.items = [{"record_id": rid, "value": v, "status": s,
+                      "approved_value": head["value"] if head else None}
+                     for (v, s), rid in seen.items()]
+        ans.citations = [_cite(r, "rejected") for r in open_items
+                         if r["record_id"] in ans.items and False]
+        ans.citations = [_cite(next(r for r in open_items if r["record_id"] == it["record_id"]),
+                               "rejected") for it in ans.items]
+    ans.confidence = 0.95
+    return ans
+
+
+def _preflight(con, intent, role, question) -> Answer:
+    """"Anything I should know before I act on this?" — the composite question."""
+    if not intent.project_id:
+        return _empty(question, intent, role, "Which project do you mean?")
+    base = _current(con, intent, role, question)
+    if base.verdict != Verdict.ANSWER:
+        return base
+
+    rows = _visible_claims(con, intent.project_id, role, intent.as_of)
+    head = _head(rows)
+    warnings = []
+    stale = [r for r in rows if r["status"] == "Chatter" and r["value"] != head["value"]]
+    rejected = [r for r in rows if r["status"] == "Unapproved"]
+    drafts = [r for r in rows if r["status"] == "Draft" and r["value"] != head["value"]]
+    if stale:
+        warnings.append(f"{len(stale)} message(s) still quote a different value "
+                        f"({', '.join(sorted({r['value'] for r in stale}))})")
+    if rejected:
+        warnings.append(f"a rejected alternative ({rejected[0]['value']}) is still in circulation")
+    if drafts:
+        warnings.append(f"a draft proposes {drafts[0]['value']}")
+    if base.withheld:
+        warnings.append(f"{base.withheld.get('records')} related record(s) are above your access level")
+
+    ans = Answer(verdict=Verdict.ANSWER, question=question, project_id=intent.project_id,
+                 attribute=base.attribute, value=base.value, previous_value=base.previous_value,
+                 reason=base.reason, as_of=intent.as_of, role=role,
+                 citations=base.citations, rejected=base.rejected, withheld=base.withheld,
+                 timeline=base.timeline,
+                 intent={"kind": "preflight", "parser": intent.parser})
+    name = _project_name(con, intent.project_id)
+    if warnings:
+        ans.text = (f"Act on {base.value} for the {base.attribute} of {name}. "
+                    f"Before you do: " + "; ".join(warnings) + ".")
+    else:
+        ans.text = (f"Act on {base.value} for the {base.attribute} of {name}. "
+                    f"Nothing contradicts it in the accessible record.")
+    ans.confidence = base.confidence
+    return ans
+
+
+def _check(con, intent, role, question) -> Answer:
+    """The draft guard: someone is about to write a statement into a document."""
+    if not intent.project_id or not intent.attribute:
+        return _empty(question, intent, role,
+                      "Tell me the project and the attribute you are writing about, "
+                      "e.g. 'the release window for Atlas checkout is Friday 18:00'.")
+    base = resolve(con, question, role, as_of=intent.as_of,
+                   project_id=intent.project_id, attribute=intent.attribute)
+    if base.verdict != Verdict.ANSWER:
+        return base
+
+    claimed = (intent.claimed_value or "").strip().rstrip(".")
+    name = _project_name(con, intent.project_id)
+    ans = Answer(verdict=Verdict.ANSWER, question=question, project_id=intent.project_id,
+                 attribute=intent.attribute, value=base.value, as_of=intent.as_of,
+                 role=role, citations=base.citations, rejected=base.rejected,
+                 intent={"kind": "check", "parser": intent.parser})
+    ans.check = {"claimed": claimed, "approved": base.value, "record_id": base.citations[0].record_id
+                 if base.citations else None}
+
+    if not claimed:
+        ans.text = (f"I can't see a value in that sentence. The approved "
+                    f"{intent.attribute} for {name} is {base.value} "
+                    f"({ans.check['record_id']}).")
+        ans.check["result"] = "no_value_found"
+        return ans
+
+    norm = lambda s: " ".join(s.lower().split()).strip(" .;")
+    if norm(claimed) == norm(base.value) or norm(base.value) in norm(claimed):
+        ans.text = (f"That matches the record: the approved {intent.attribute} for "
+                    f"{name} is {base.value}.")
+        ans.check["result"] = "agrees"
+        ans.confidence = 1.0
+        return ans
+
+    # does the claimed value appear among the rejected / stale variants?
+    rows = _visible_claims(con, intent.project_id, role, intent.as_of)
+    hit = next((r for r in rows if norm(r["value"] or "") == norm(claimed)
+                and r["status"] != "Approved"), None)
+    if hit:
+        ans.text = (f"That contradicts the record. '{claimed}' is the value from "
+                    f"{hit['record_id']}, which is {hit['status'].lower()} — "
+                    f"not approved. The approved {intent.attribute} for {name} is "
+                    f"{base.value} ({ans.check['record_id']}).")
+        ans.check.update({"result": "contradicts", "conflict_with": hit["record_id"],
+                          "conflict_status": hit["status"]})
+        ans.confidence = 1.0
+        return ans
+
+    ans.text = (f"That contradicts the record. The approved {intent.attribute} for "
+                f"{name} is {base.value} ({ans.check['record_id']}), not '{claimed}'.")
+    ans.check["result"] = "contradicts"
+    ans.confidence = 1.0
+    return ans
+
+
+def _search(con, intent, role, question) -> Answer:
+    attribute = intent.attribute
+    if not attribute:
+        return _empty(question, intent, role,
+                      "Which attribute should I compare across projects?")
+    q = question.lower()
+    projects = con.execute("SELECT project_id, project_name FROM project").fetchall()
+    rows = []
+    for p in projects:
+        head = _head(_visible_claims(con, p["project_id"], role, intent.as_of))
+        if not head or head["attribute"] != attribute:
+            continue
+        rows.append({"project_id": p["project_id"], "project": p["project_name"],
+                     "value": head["value"], "record_id": head["record_id"],
+                     "visible": True})
+    hidden = sum(1 for p in projects
+                 if not _visible_claims(con, p["project_id"], role, intent.as_of))
+    matches = [r for r in rows if (r["value"] or "").lower() in q]
+    ans = Answer(verdict=Verdict.ANSWER, question=question, attribute=attribute,
+                 as_of=intent.as_of, role=role, items=rows,
+                 intent={"kind": "search", "parser": intent.parser})
+    if matches:
+        ans.text = (f"{len(matches)} project(s) currently approve "
+                    f"{matches[0]['value']} for {attribute}: "
+                    + ", ".join(m["project"] for m in matches) + ".")
+    else:
+        distinct = sorted({r["value"] for r in rows if r["value"]})
+        ans.text = (f"{len(rows)} project(s) have an approved {attribute} you can see: "
+                    + "; ".join(f"{r['project']} → {r['value']}" for r in rows[:6])
+                    + (" …" if len(rows) > 6 else "") + ".")
+    if hidden:
+        ans.withheld = {"records": hidden, "note": "projects with no visible records"}
+    ans.confidence = 0.9
+    return ans
+
+
+def _dossier(con, intent, role, question) -> Answer:
+    if not intent.project_id:
+        return _empty(question, intent, role, "Which project do you mean?")
+    base = _current(con, intent, role, question)
+    if base.verdict == Verdict.REFUSE:
+        return base
+    rows = _visible_claims(con, intent.project_id, role, intent.as_of)
+    head = _head(rows)
+    pending = [r for r in rows if r["status"] in ("Draft", "Unapproved")
+               and r["value"] != (head["value"] if head else None)]
+    base.timeline = _timeline_rows(con, intent.project_id, role, intent.as_of)
+    base.items = [{"record_id": r["record_id"], "value": r["value"], "status": r["status"]}
+                  for r in pending]
+    name = _project_name(con, intent.project_id)
+    total = con.execute("SELECT count(*) FROM record WHERE project_id=?",
+                        (intent.project_id,)).fetchone()[0]
+    if head:
+        base.text = (f"{name}: the approved {head['attribute']} is {head['value']} "
+                     f"({head['record_id']}, {head['ts'][:10]}). "
+                     f"{len(base.timeline)} records on this decision, {len(pending)} not approved, "
+                     f"{total} records for the project in total."
+                     + (f" {base.withheld.get('records')} withheld for your role."
+                        if base.withheld else ""))
+    base.intent["kind"] = "dossier"
+    base.confidence = 0.95
+    return base
+
+
+def _refuse_or_missing(con, intent, role, question) -> Answer:
+    """Distinguish 'you may not see it' from 'it is not there' internally only."""
+    total = con.execute("SELECT count(*) FROM record WHERE project_id=?",
+                        (intent.project_id,)).fetchone()[0]
+    allowed = ROLE_ALLOWED.get(role, set())
+    visible = con.execute(
+        "SELECT count(*) FROM record WHERE project_id=? AND visibility IN (%s)"
+        % ",".join("?" * len(allowed)), (intent.project_id, *allowed)).fetchone()[0] \
+        if allowed else 0
+    if total and not visible:
+        return _empty(question, intent, role, REFUSAL, Verdict.REFUSE)
+    ans = _empty(question, intent, role,
+                 "I don't have accessible evidence to answer that.")
+    if intent.project_id:
+        ans.ask_whom = _ask_whom(con, intent.project_id)
+    return ans
+
+
+HANDLERS: dict[str, Callable[..., Answer]] = {
+    "current": _current,
+    "previous": _previous,
+    "timeline": _timeline,
+    "approver": _approver,
+    "pending": _pending,
+    "preflight": _preflight,
+    "check": _check,
+    "search": _search,
+    "dossier": _dossier,
+}
+
+
+def answer_question(con: sqlite3.Connection, question: str, role: str,
+                    as_of: str | None = None, project_id: str | None = None,
+                    attribute: str | None = None) -> Answer:
+    intent = parse(con, question, as_of)
+    if project_id:
+        intent.project_id = project_id
+    if attribute:
+        intent.attribute = attribute
+    handler = HANDLERS.get(intent.kind, _current)
+    try:
+        return handler(con, intent, role, question)
+    except Exception:                    # noqa: BLE001 - never 500 on a demo
+        return _empty(question, intent, role,
+                      "I couldn't resolve that safely, so I'm not answering.")
