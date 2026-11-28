@@ -294,6 +294,13 @@ export default function AppShell({
               </p>
             )}
 
+            {health && health.records === 0 && previewRole && (
+              <p className="notice">
+                {previewRole} can't read any records in this workspace. That is the access
+                check working, not missing data. Switch the demo role to Staff or Manager.
+              </p>
+            )}
+
             <div className="q-meta">
               <span className="chip"><b>Readable</b> {health?.records ?? "—"} records</span>
               <span className="chip"><b>Claims</b> {health?.claims ?? "—"}</span>
