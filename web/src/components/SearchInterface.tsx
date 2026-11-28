@@ -47,7 +47,7 @@ export default function SearchInterface(p: Props) {
         ) : (
           <>
             <span className="search-lead" aria-hidden="true">
-              <AnimatedSearchIcon size={18} />
+              <AnimatedSearchIcon size={18} dots={false} />
             </span>
             <textarea
               ref={input}

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, ask, getHealth, getProjects, getSuggestions, logout } from "./api";
+import AnimatedSearchIcon from "./components/AnimatedSearchIcon";
 import BenchmarkView from "./components/BenchmarkView";
 import DateSelector from "./components/DateSelector";
 import DraftGuard from "./components/DraftGuard";
@@ -142,10 +143,10 @@ export default function AppShell({
   const routed = useRef(false);
   useEffect(() => {
     if (routed.current) return;
-    if (!initialQuery.get("q")) {
-      if (signedIn) setView("home");
-      routed.current = true;
-    }
+    if (initialQuery.get("q") || initialQuery.get("view")) { routed.current = true; return; }
+    // `me` can arrive after the first render (signing in happens on another
+    // page), so wait for it instead of giving up on the first pass
+    if (signedIn) { setView("home"); routed.current = true; }
   }, [signedIn, initialQuery]);
 
   const submit = () => {
@@ -242,15 +243,7 @@ export default function AppShell({
       </nav>
 
       <main className="main">
-        {view === "home" && me && (
-          <HomeView
-            me={me}
-            projects={projects}
-            health={health}
-            onOpenWorkspace={openWorkspace}
-            onAsk={() => setView("search")}
-          />
-        )}
+        {view === "home" && me && <HomeView onOpen={() => setView("search")} />}
 
         {view === "search" && (
           <>
@@ -279,6 +272,14 @@ export default function AppShell({
                   the server, and other roles have no such control.
                 </span>
               </div>
+            )}
+
+            {health && health.records === 0 && (
+              <p className="notice">
+                This workspace has no records yet, so every question comes back as not
+                available. Open <button type="button" className="ghost-btn sm"
+                onClick={openWorkspace}>Workspace</button> and upload a workbook, then ask again.
+              </p>
             )}
 
             <div className="q-meta">
@@ -354,61 +355,21 @@ export default function AppShell({
   );
 }
 
-function HomeView({
-  me, projects, health, onOpenWorkspace, onAsk,
-}: {
-  me: Me;
-  projects: Project[];
-  health: Health | null;
-  onOpenWorkspace: () => void;
-  onAsk: () => void;
-}) {
-  const first = (me.user?.name ?? "there").split(" ")[0];
-  const team = me.team?.length ?? 1;
+/** Signed-in landing: one search icon ringed by dots. A click pulls the dots in
+ *  and the search bar takes the icon's place. */
+function HomeView({ onOpen }: { onOpen: () => void }) {
+  const [collapsed, setCollapsed] = useState(false);
+  const go = () => {
+    if (collapsed) return;
+    setCollapsed(true);
+    window.setTimeout(onOpen, 520);
+  };
   return (
-    <div className="view home">
-      <p className="kicker">Signed in</p>
-      <h2>Good to see you, {first}.</h2>
-      <p className="lede">
-        You are an <b>{me.user?.role}</b> at <b>{me.company.name}</b>.
-      </p>
-
-      <article className="workspace-card">
-        <header>
-          <div>
-            <h3>{me.company.name}</h3>
-            <p className="hint">
-              {health?.records ?? 0} records · {health?.claims ?? 0} claims ·{" "}
-              {projects.length} visible projects · {team} member{team === 1 ? "" : "s"}
-            </p>
-          </div>
-          <span className="role-badge">{me.user?.role}</span>
-        </header>
-
-        {(health?.records ?? 0) === 0 && (
-          <p className="notice">
-            This workspace has no records yet. Upload a workbook to give it something to
-            answer from.
-          </p>
-        )}
-
-        <div className="workspace-actions">
-          <button type="button" className="btn-primary xl" onClick={onOpenWorkspace}>
-            Open your workspace <span aria-hidden="true">→</span>
-          </button>
-          <button type="button" className="btn-ghost xl" onClick={onAsk}>
-            Ask a question
-          </button>
-        </div>
-
-        <ul className="workspace-facts">
-          <li><b>Team.</b> {team} people, roles fixed when you invite them.</li>
-          <li><b>Records.</b> Uploads replace this workspace&apos;s corpus, never another&apos;s.</li>
-          <li><b>Access.</b> {me.user?.role === "external"
-            ? "As an external viewer you see no internal records."
-            : "Your role decides what you can see, on the server."}</li>
-        </ul>
-      </article>
+    <div className="home-stage">
+      <button type="button" className="home-orb" onClick={go} aria-label="Open search">
+        <AnimatedSearchIcon size={56} collapsed={collapsed} />
+      </button>
+      <p className={`home-hint ${collapsed ? "gone" : ""}`}>Search the record</p>
     </div>
   );
 }

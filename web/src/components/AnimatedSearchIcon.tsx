@@ -2,7 +2,6 @@ import { useEffect, useRef } from "react";
 
 interface Dot { a: number; hx: number; hy: number; x: number; y: number; vx: number; vy: number; r: number; o: number }
 
-const BOX = 132;       // canvas side, px; the ring sits in the middle
 const REACH = 64;      // how close the cursor must come before dots respond
 
 /**
@@ -11,7 +10,13 @@ const REACH = 64;      // how close the cursor must come before dots respond
  * back. The animation loop stops once they have settled, so nothing moves on
  * its own.
  */
-export default function AnimatedSearchIcon({ size = 22 }: { size?: number }) {
+export default function AnimatedSearchIcon({
+  size = 22, dots: showDots = true, collapsed = false,
+}: { size?: number; dots?: boolean; collapsed?: boolean }) {
+  const R = size * 0.98 + 7;
+  const BOX = Math.ceil((R + REACH) * 2);   // canvas side, px; the ring sits in the middle
+  const collapsedRef = useRef(collapsed);
+  const wakeRef = useRef<() => void>(() => {});
   const wrap = useRef<HTMLSpanElement>(null);
   const cv = useRef<HTMLCanvasElement>(null);
 
@@ -26,8 +31,7 @@ export default function AnimatedSearchIcon({ size = 22 }: { size?: number }) {
     canvas.height = BOX * d;
     ctx.setTransform(d, 0, 0, d, 0, 0);
 
-    const R = size * 0.98 + 7;
-    const N = 30;
+    const N = size > 32 ? 44 : 30;
     const dots: Dot[] = Array.from({ length: N }, (_, i) => {
       const a = (i / N) * Math.PI * 2;
       const j = (i % 3) * 1.2;
@@ -37,15 +41,22 @@ export default function AnimatedSearchIcon({ size = 22 }: { size?: number }) {
     });
 
     const mouse = { x: -9999, y: -9999 };
+    let fade = 1;
     let raf = 0;
     let running = false;
 
     const draw = (): boolean => {
       ctx.clearRect(0, 0, BOX, BOX);
       let busy = false;
+      const gone = collapsedRef.current;
+      if (gone) fade = still ? 0 : Math.max(0, fade - 0.035);
+      else fade = 1;
+      if (gone && fade > 0) busy = true;
       for (const p of dots) {
-        let ax = (p.hx - p.x) * 0.06;
-        let ay = (p.hy - p.y) * 0.06;
+        const tx = gone ? BOX / 2 : p.hx;
+        const ty = gone ? BOX / 2 : p.hy;
+        let ax = (tx - p.x) * (gone ? 0.14 : 0.06);
+        let ay = (ty - p.y) * (gone ? 0.14 : 0.06);
         const dx = p.x - mouse.x;
         const dy = p.y - mouse.y;
         const dist = Math.hypot(dx, dy) || 1;
@@ -58,8 +69,8 @@ export default function AnimatedSearchIcon({ size = 22 }: { size?: number }) {
         p.vy = (p.vy + ay) * 0.82;
         p.x += p.vx;
         p.y += p.vy;
-        if (Math.abs(p.vx) + Math.abs(p.vy) + Math.abs(p.hx - p.x) + Math.abs(p.hy - p.y) > 0.05) busy = true;
-        ctx.fillStyle = `rgba(230,230,230,${p.o.toFixed(2)})`;
+        if (Math.abs(p.vx) + Math.abs(p.vy) + Math.abs(tx - p.x) + Math.abs(ty - p.y) > 0.05) busy = true;
+        ctx.fillStyle = `rgba(245,245,245,${(p.o * fade).toFixed(2)})`;
         ctx.beginPath();
         ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
         ctx.fill();
@@ -90,17 +101,23 @@ export default function AnimatedSearchIcon({ size = 22 }: { size?: number }) {
         wake();
       }
     };
+    wakeRef.current = wake;
     draw();
     window.addEventListener("mousemove", onMove);
     return () => {
       cancelAnimationFrame(raf);
       window.removeEventListener("mousemove", onMove);
     };
-  }, [size]);
+  }, [size, R, BOX]);
+
+  useEffect(() => {
+    collapsedRef.current = collapsed;
+    wakeRef.current();
+  }, [collapsed]);
 
   return (
     <span ref={wrap} className="icon-cluster" style={{ width: size, height: size }}>
-      <canvas ref={cv} className="icon-cluster-dots" style={{ width: BOX, height: BOX }} aria-hidden="true" />
+      <canvas ref={cv} hidden={!showDots} className="icon-cluster-dots" style={{ width: BOX, height: BOX }} aria-hidden="true" />
       <svg
         className="search-icon" width={size} height={size} viewBox="0 0 24 24" fill="none"
         stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"
