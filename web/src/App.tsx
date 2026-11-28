@@ -1,107 +1,117 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { ask, getHealth, getMe, getProjects, getSuggestions, logout } from "./api";
-import AnswerCard from "./components/AnswerCard";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ask, getHealth, getMe, logout, uploadWorkbook } from "./api";
 import AuthDialog from "./components/AuthDialog";
-import Sidebar from "./components/Sidebar";
+import Landing, { type SearchRequest } from "./components/Landing";
+import { DeckCard, Docs, Insights, Overview, Plan, Workflow, type DeckData } from "./components/Parts";
+import StarfieldOCluster from "./components/StarfieldOCluster";
+import { Ic, short } from "./components/ui";
 import WorkspacePanel from "./components/WorkspacePanel";
-import type { Answer, Me, Project, Role, SuggestionGroup } from "./types";
+import { DEFAULT_ASOF, PARTS, toBackendRole } from "./lib";
+import type { Me } from "./types";
 
-const ROLES: Role[] = ["External", "Staff", "Manager"];
+type Tab =
+  | { id: string; kind: "deck"; title: string; d: DeckData }
+  | { id: string; kind: "part"; part: number; deckId: string; title: string; color: string }
+  | { id: string; kind: "workspace"; title: string };
+
+const uid = () => Math.random().toString(36).slice(2, 8);
 
 export default function App() {
+  const [tabs, setTabs] = useState<Tab[]>([]);
+  const [active, setActive] = useState<string | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState(false);
   const [me, setMe] = useState<Me | null>(null);
-  const [view, setView] = useState<"ask" | "workspace">("ask");
   const [authOpen, setAuthOpen] = useState(false);
-
-  const [role, setRole] = useState<Role>("Staff");
-  const [asOf, setAsOf] = useState("2026-08-12");
-  const [question, setQuestion] = useState(
-    "What is the current approved release window for Atlas checkout, and why did it change?",
-  );
-  const [answer, setAnswer] = useState<Answer | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [projects, setProjects] = useState<Project[]>([]);
-  const [groups, setGroups] = useState<SuggestionGroup[]>([]);
-  const [health, setHealth] = useState<string>("");
-
+  const [attachBusy, setAttachBusy] = useState(false);
+  const toastTimer = useRef<number>(0);
   const signedIn = Boolean(me?.authenticated);
-  // signed in → the server decides the role; the switcher is a demo affordance only
-  const activeRole: Role = signedIn ? ((me?.user?.viewer_role as Role) ?? "Staff") : role;
+
+  const toast = useCallback((m: string) => {
+    setMsg(m);
+    window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setMsg(null), 2600);
+  }, []);
 
   const refreshSession = useCallback(async () => {
     try {
-      const m = await getMe();
-      setMe(m);
-      return m;
+      setMe(await getMe());
     } catch {
       setMe(null);
-      return null;
-    }
-  }, []);
-
-  const refreshData = useCallback(async () => {
-    try {
-      const [p, h] = await Promise.all([getProjects(), getHealth()]);
-      setProjects(p.projects);
-      setHealth(`${h.records} records · ${h.claims} claims · ${h.company}`);
-    } catch {
-      setError("Can't reach the API. Run: make serve");
     }
   }, []);
 
   useEffect(() => {
-    void refreshSession().then(refreshData);
-    getSuggestions().then((r) => setGroups(r.groups)).catch(() => {});
-  }, [refreshSession, refreshData]);
+    void refreshSession();
+  }, [refreshSession]);
 
-  const run = useCallback(async (q: string, r: Role, d: string) => {
-    setBusy(true);
-    setError(null);
+  const patchDeck = (id: string, patch: Partial<DeckData>) =>
+    setTabs((ts) => ts.map((t) => (t.id === id && t.kind === "deck" ? { ...t, d: { ...t.d, ...patch } } : t)));
+
+  const resolve = useCallback(async (id: string, q: string, role: string, asOf: string) => {
+    patchDeck(id, { status: "loading", error: undefined });
     try {
-      setAnswer(await ask(q, r, d));
+      // a signed-in session fixes the viewer role on the server; the role sent here only matters in the demo workspace
+      const answer = await ask(q, toBackendRole(role), asOf);
+      patchDeck(id, { status: "done", answer });
     } catch (e) {
-      setError(e instanceof Error ? e.message : "the API didn't answer");
-    } finally {
-      setBusy(false);
+      patchDeck(id, { status: "error", error: e instanceof Error ? e.message : "The API did not answer." });
     }
   }, []);
 
-  // deep link: /ui/?q=...&role=Manager&as_of=2026-08-24
+  const search = useCallback(
+    (r: SearchRequest) => {
+      const id = uid();
+      const role = signedIn ? (me?.user?.role ?? r.role) : r.role;
+      const d: DeckData = { q: r.q, role, asOf: r.asOf, status: "loading" };
+      setTabs((t) => [...t, { id, kind: "deck", title: r.q, d }]);
+      setActive(id);
+      const u = new URL(window.location.href);
+      u.search = new URLSearchParams({ q: r.q, role: r.role, as_of: r.asOf }).toString();
+      window.history.replaceState(null, "", u);
+      void resolve(id, r.q, role, r.asOf);
+    },
+    [resolve, signedIn, me],
+  );
+
+  // deep link: ?q=...&role=Manager&as_of=2026-08-24 runs the search on load
+  const deepLinked = useRef(false);
   useEffect(() => {
+    if (deepLinked.current) return;
+    deepLinked.current = true;
     const p = new URLSearchParams(window.location.search);
     const q = p.get("q");
-    const r = p.get("role") as Role | null;
-    const d = p.get("as_of");
-    if (r && ROLES.includes(r)) setRole(r);
-    if (d) setAsOf(d);
-    if (q) {
-      setQuestion(q);
-      void run(q, r ?? "Staff", d ?? "2026-08-12");
+    if (q && q.trim().length >= 4) {
+      const role = p.get("role") ?? "Employee";
+      const asOf = /^\d{4}-\d{2}-\d{2}/.test(p.get("as_of") ?? "") ? p.get("as_of")!.slice(0, 10) : DEFAULT_ASOF;
+      setExpanded(true);
+      search({ q: q.trim(), role, asOf });
     }
-  }, [run]);
+  }, [search]);
 
-  const submit = () => {
-    if (question.trim().length > 3) void run(question, activeRole, asOf);
+  const openDeck = (t: Extract<Tab, { kind: "deck" }>) => {
+    const ids = PARTS.map((_, i) => `${t.id}-p${i + 1}`);
+    setTabs((ts) => {
+      const have = new Set(ts.map((x) => x.id));
+      const add: Tab[] = PARTS.map(([n, c], i) => ({
+        id: ids[i], kind: "part" as const, part: i + 1, deckId: t.id, title: n, color: c,
+      })).filter((x) => !have.has(x.id));
+      return [...ts, ...add];
+    });
+    setActive(ids[0]);
   };
 
-  const pick = (q: string, r: Role, d: string) => {
-    setQuestion(q);
-    setRole(r);
-    setAsOf(d);
-    setView("ask");
-    void run(q, signedIn ? activeRole : r, d);
-  };
-
-  const switchRole = (r: Role) => {
-    if (signedIn) return;
-    setRole(r);
-    if (answer) void run(question, r, asOf);
-  };
-
-  const switchAsOf = (d: string) => {
-    setAsOf(d);
-    if (answer) void run(question, activeRole, d);
+  const close = (id: string, e?: React.SyntheticEvent) => {
+    e?.stopPropagation();
+    setTabs((ts) => {
+      const i = ts.findIndex((x) => x.id === id);
+      const rest = ts.filter((x) => x.id !== id);
+      if (active === id) {
+        setActive(rest.length ? rest[Math.min(i, rest.length - 1)].id : null);
+        if (!rest.length) setExpanded(false);
+      }
+      return rest;
+    });
   };
 
   const openWorkspace = () => {
@@ -109,172 +119,174 @@ export default function App() {
       setAuthOpen(true);
       return;
     }
-    setView("workspace");
+    const have = tabs.find((t) => t.kind === "workspace");
+    if (have) return setActive(have.id);
+    const id = uid();
+    setTabs((t) => [...t, { id, kind: "workspace", title: "Workspace" }]);
+    setActive(id);
   };
 
   const doLogout = async () => {
     await logout().catch(() => {});
+    setTabs([]);
+    setActive(null);
+    setExpanded(false);
     await refreshSession();
-    setView("ask");
-    setAnswer(null);
-    void refreshData();
+    toast("Signed out");
   };
 
-  const groupsToShow = useMemo(() => groups, [groups]);
+  const attach = async (file: File) => {
+    if (!signedIn) {
+      setAuthOpen(true);
+      toast("Sign in to upload a workbook");
+      return;
+    }
+    setAttachBusy(true);
+    try {
+      const r = await uploadWorkbook(file);
+      toast(`Uploaded ${r.filename}: ${r.report.records} records, ${r.report.claims} claims`);
+      void getHealth().catch(() => {});
+    } catch (e) {
+      toast(e instanceof Error ? e.message : "Upload failed");
+    } finally {
+      setAttachBusy(false);
+    }
+  };
+
+  const cur = tabs.find((t) => t.id === active);
+  const deckOf = (id: string) => tabs.find((t): t is Extract<Tab, { kind: "deck" }> => t.id === id && t.kind === "deck");
+
+  let body: React.ReactNode;
+  if (!cur) {
+    const p = new URLSearchParams(window.location.search);
+    body = (
+      <Landing
+        onSearch={search}
+        open={expanded}
+        setOpen={setExpanded}
+        onAttach={attach}
+        attachBusy={attachBusy}
+        initial={{ q: "", role: p.get("role") ?? undefined }}
+      />
+    );
+  } else if (cur.kind === "deck") {
+    body = (
+      <DeckCard
+        d={cur.d}
+        opened={tabs.some((x) => x.kind === "part" && x.deckId === cur.id)}
+        onOpen={() => openDeck(cur)}
+        onRetry={() => void resolve(cur.id, cur.d.q, cur.d.role, cur.d.asOf)}
+      />
+    );
+  } else if (cur.kind === "workspace") {
+    body = (
+      <div className="h-full overflow-y-auto scroll px-4 sm:px-8 py-8 workspace-wrap">
+        {me && <WorkspacePanel me={me} onUploaded={() => void refreshSession()} />}
+      </div>
+    );
+  } else {
+    const deck = deckOf(cur.deckId);
+    const a = deck?.d.answer;
+    body = (
+      <div className="h-full overflow-y-auto scroll px-4 sm:px-8 py-8">
+        {deck && a ? (
+          [
+            <Overview key="ov" d={deck.d} a={a} />,
+            <Docs key="docs" a={a} toast={toast} />,
+            <Workflow key="wf" d={deck.d} a={a} />,
+            <Insights key="ins" a={a} />,
+            <Plan key="plan" d={deck.d} a={a} toast={toast} />,
+          ][cur.part - 1]
+        ) : (
+          <p className="text-white/50">This deck has no answer yet.</p>
+        )}
+      </div>
+    );
+  }
 
   return (
-    <div className="app">
-      <header className="topbar">
-        <div className="brand">
-          <span className="dot" />
-          <div>
-            <h1>conFluX</h1>
-            <p>Authoritative answers from a claim ledger — not from retrieved text.</p>
-          </div>
-        </div>
-
-        <div className="controls">
-          {signedIn ? (
-            <>
-              <span className="company-chip" title="your workspace">
-                {me?.company.name}
+    <div className="h-full flex flex-col relative">
+      <StarfieldOCluster isExpanded={expanded} dim={!!cur} />
+      <div className="relative z-10 flex items-center gap-1 px-2 pt-2">
+        <div className="flex-1 min-w-0 flex items-center gap-1 overflow-x-auto scroll" role="tablist">
+          {tabs.map((t) => (
+            <div
+              key={t.id}
+              role="tab"
+              aria-selected={t.id === active}
+              tabIndex={0}
+              onClick={() => setActive(t.id)}
+              onKeyDown={(e) => e.key === "Enter" && setActive(t.id)}
+              className={
+                "group shrink-0 max-w-[210px] flex items-center gap-2 pl-3 pr-1.5 py-2 rounded-t-xl text-sm cursor-pointer border border-b-0 transition-colors " +
+                (t.id === active ? "bg-white/12 border-white/15 text-white" : "bg-white/[0.04] border-white/5 text-white/55 hover:bg-white/10")
+              }
+            >
+              {t.kind === "deck" ? (
+                <Ic n="deck" s={14} c="shrink-0 text-sky-300" />
+              ) : t.kind === "workspace" ? (
+                <Ic n="grid" s={14} c="shrink-0 text-sky-300" />
+              ) : (
+                <span className="w-2 h-2 rounded-full shrink-0" style={{ background: t.color }} />
+              )}
+              <span className="truncate">
+                {t.kind === "part"
+                  ? short(deckOf(t.deckId)?.d.q ?? "", 10) + " · " + t.title
+                  : t.title}
               </span>
-              <nav className="views">
-                <button className={view === "ask" ? "on" : ""} onClick={() => setView("ask")}>
-                  Ask
-                </button>
-                <button
-                  className={view === "workspace" ? "on" : ""}
-                  onClick={openWorkspace}
-                >
-                  Workspace
-                </button>
-              </nav>
-              <span className="role-badge">{me?.user?.role}</span>
-              <button className="ghost light" onClick={doLogout}>Sign out</button>
-            </>
-          ) : (
-            <>
-              <span className="demo-pill">demo workspace</span>
-              <div className="segmented" role="group" aria-label="viewer role">
-                {ROLES.map((r) => (
-                  <button key={r} className={r === role ? "on" : ""} onClick={() => switchRole(r)}>
-                    {r}
-                  </button>
-                ))}
-              </div>
-              <label className="datefield">
-                <span>as of</span>
-                <input type="date" value={asOf} onChange={(e) => switchAsOf(e.target.value)} />
-              </label>
-              <button className="ghost light" onClick={() => setAuthOpen(true)}>
-                Sign in / Create workspace
-              </button>
-            </>
-          )}
-        </div>
-      </header>
-
-      {!signedIn && (
-        <div className="demo-banner">
-          You are in the <b>demo workspace</b> — the organiser&apos;s dataset, read-only.
-          Create a workspace to upload your own records.
-        </div>
-      )}
-
-      <main>
-        <Sidebar
-          projects={projects}
-          role={activeRole}
-          onPick={(p) => {
-            setView("ask");
-            pick(`Tell me everything about ${p.project_name}`, activeRole, asOf);
-          }}
-        />
-
-        <section className="work">
-          {view === "workspace" && me ? (
-            <WorkspacePanel me={me} onUploaded={refreshData} />
-          ) : projects.length === 0 ? (
-            <div className="empty">
-              <h2>This workspace has no records yet</h2>
-              <p className="muted">
-                Every answer needs something to answer from. Upload a workbook and the
-                system will extract claims, report what it understood, and flag anything
-                it could not parse.
-              </p>
-              <button className="primary" onClick={openWorkspace}>
-                Go to Workspace → upload
+              <button
+                aria-label={"Close " + t.title}
+                onClick={(e) => close(t.id, e)}
+                className="w-6 h-6 rounded-full flex items-center justify-center hover:bg-white/15 text-white/50 hover:text-white"
+              >
+                <Ic n="x" s={13} />
               </button>
             </div>
+          ))}
+          <button
+            onClick={() => {
+              setActive(null);
+              setExpanded(false);
+            }}
+            aria-label="New search"
+            className={"shrink-0 w-8 h-8 rounded-full flex items-center justify-center hover:bg-white/10 " + (!cur ? "bg-white/10 text-sky-300" : "text-white/60")}
+          >
+            <Ic n="plus" s={16} />
+          </button>
+        </div>
+        <div className="shrink-0 flex items-center gap-2 pl-2 text-sm">
+          {signedIn ? (
+            <>
+              <span className="hidden sm:inline text-white/60 truncate max-w-[160px]" title="your workspace">
+                {me?.company.name} · {me?.user?.role}
+              </span>
+              <button onClick={openWorkspace} className="px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/20">Workspace</button>
+              <button onClick={doLogout} className="px-3 py-1.5 rounded-full text-white/60 hover:bg-white/10">Sign out</button>
+            </>
           ) : (
             <>
-              <div className="askbox">
-                <textarea
-                  value={question}
-                  onChange={(e) => setQuestion(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && !e.shiftKey) {
-                      e.preventDefault();
-                      submit();
-                    }
-                  }}
-                  rows={2}
-                  placeholder="Ask about a project, a decision, or check something you're about to write…"
-                />
-                <button className="primary" onClick={submit} disabled={busy}>
-                  {busy ? "resolving…" : "Ask"}
-                </button>
-              </div>
-
-              {error && <div className="banner error">{error}</div>}
-
-              {answer && (
-                <AnswerCard
-                  answer={answer}
-                  canCompare={!signedIn}
-                  onCompare={(r) => pick(answer.question, r, asOf)}
-                />
-              )}
-
-              <div className={"suggestions" + (answer ? " compact" : "")}>
-                {groupsToShow.slice(0, answer ? 3 : 6).map((g) => (
-                  <div className="group" key={g.label}>
-                    <h3>{g.label}</h3>
-                    {!answer && <p>{g.why}</p>}
-                    {g.items.slice(0, answer ? 2 : 3).map((it) => (
-                      <button
-                        key={it.q + it.role}
-                        className="chip"
-                        onClick={() => pick(it.q, it.role, it.as_of)}
-                      >
-                        <span className={`tag ${it.role.toLowerCase()}`}>{it.role}</span>
-                        {it.q}
-                      </button>
-                    ))}
-                  </div>
-                ))}
-              </div>
+              <span className="hidden sm:inline text-[11px] uppercase tracking-wider text-white/40 border border-white/15 rounded-full px-2.5 py-0.5">demo workspace</span>
+              <button onClick={() => setAuthOpen(true)} className="px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/20">Sign in</button>
             </>
           )}
-        </section>
-      </main>
-
-      <footer>
-        <span>{health}</span>
-        <span className="muted">
-          deterministic resolver · model optional · every answer cites its evidence
-        </span>
-      </footer>
-
+        </div>
+      </div>
+      <div className="relative z-10 flex-1 min-h-0 border-t border-white/10" key={active || "home"}>
+        {body}
+      </div>
+      {msg && (
+        <div className="fixed z-30 left-1/2 -translate-x-1/2 bottom-6 glass rounded-full px-5 py-2.5 text-sm pop bg-[#0b1030]/80">{msg}</div>
+      )}
       {authOpen && (
         <AuthDialog
           onClose={() => setAuthOpen(false)}
           onDone={async () => {
             setAuthOpen(false);
+            setTabs([]);
+            setActive(null);
+            setExpanded(false);
             await refreshSession();
-            await refreshData();
-            setView("workspace");
+            toast("Signed in");
           }}
         />
       )}
