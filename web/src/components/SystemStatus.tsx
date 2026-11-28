@@ -1,16 +1,16 @@
 import { useEffect, useState } from "react";
 import { getCost, getHealth } from "../api";
-import type { Cost, Health } from "../types";
+import type { Cost, Health, Role } from "../types";
 
-export default function SystemStatus() {
+export default function SystemStatus({ preview }: { preview: Role | null }) {
   const [health, setHealth] = useState<Health | null>(null);
   const [cost, setCost] = useState<Cost | null>(null);
   const [error, setError] = useState(false);
 
   useEffect(() => {
-    getHealth().then(setHealth).catch(() => setError(true));
+    getHealth(preview).then(setHealth).catch(() => setError(true));
     getCost().then(setCost).catch(() => {});
-  }, []);
+  }, [preview]);
 
   return (
     <div className="view">

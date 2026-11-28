@@ -1,17 +1,18 @@
 import { asOfLabel } from "../lib/format";
 import { useEffect, useState } from "react";
 import { ApiError, getTimeline } from "../api";
-import type { Project, TimelineResponse } from "../types";
+import type { Project, Role, TimelineResponse } from "../types";
 import { UNAVAILABLE_TEXT, shortId } from "../lib/format";
 import DecisionTimeline from "./DecisionTimeline";
 
 export default function TimelineView({
-  projects, projectId, onProject, asOf,
+  projects, projectId, onProject, asOf, preview,
 }: {
   projects: Project[];
   projectId: string;
   onProject: (id: string) => void;
   asOf: string;
+  preview: Role | null;
 }) {
   const [data, setData] = useState<TimelineResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -25,7 +26,7 @@ export default function TimelineView({
     let live = true;
     setBusy(true);
     setError(null);
-    getTimeline(projectId, asOf)
+    getTimeline(projectId, asOf, preview)
       .then((d) => live && setData(d))
       .catch((e) => {
         if (!live) return;
@@ -36,7 +37,7 @@ export default function TimelineView({
     return () => {
       live = false;
     };
-  }, [projectId, asOf]);
+  }, [projectId, asOf, preview]);
 
   const hidden = data ? data.verdict === "refuse" || data.verdict === "abstain" : false;
 

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, ask, getHealth, getProjects, getSuggestions, logout } from "./api";
 import AnimatedSearchIcon from "./components/AnimatedSearchIcon";
 import BenchmarkView from "./components/BenchmarkView";
@@ -18,7 +18,7 @@ import { navigate } from "./router";
 import type {
   Answer, Health, Me, Project, Role, SuggestionGroup, View,
 } from "./types";
-import { EXAMPLE_QUESTIONS } from "./lib/format";
+import { EXAMPLE_QUESTIONS, LATEST_AS_OF } from "./lib/format";
 
 const ITEMS: [View, string][] = [
   ["search", "Search"],
@@ -60,10 +60,7 @@ export default function AppShell({
   const canPick = isAdmin || !signedIn;
 
   const [view, setView] = useState<View>("search");
-  const [asOf, setAsOf] = useState("");        // filled from the workspace's own data
-  // "" means "not filled in yet": treat it as no upper bound rather than
-  // sending an empty date to the API
-  const effectiveAsOf = asOf || "9999-12-31";
+  const [selectedAsOf, setSelectedAsOf] = useState<string | null>(null);
   const [question, setQuestion] = useState("");
   const [answer, setAnswer] = useState<Answer | null>(null);
   const [busy, setBusy] = useState(false);
@@ -72,6 +69,8 @@ export default function AppShell({
   const [projectsLoaded, setProjectsLoaded] = useState(false);
   const [groups, setGroups] = useState<SuggestionGroup[]>([]);
   const [health, setHealth] = useState<Health | null>(null);
+  const asOf = selectedAsOf ?? health?.as_of_default ?? "";
+  const effectiveAsOf = asOf || LATEST_AS_OF;
   const [timelineProject, setTimelineProject] = useState("");
   const [openProject, setOpenProject] = useState<{ id: string; name: string } | null>(null);
   // admin-only: look at the answer another role would get. Server-enforced.
@@ -79,20 +78,24 @@ export default function AppShell({
   const previewRole: Role | null = canPick && preview ? preview : null;
 
   const [loadError, setLoadError] = useState<string | null>(null);
+  const dataRequest = useRef(0);
+  const answerRequest = useRef(0);
 
   const refreshData = useCallback(async () => {
-    const pv = previewRole;
+    const request = ++dataRequest.current;
     setLoadError(null);
     // Retry transient failures quietly before showing anything: a tunnel or a
     // cold start often needs a second try, and one blip should not blank a demo.
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
-        const [p, h] = await Promise.all([getProjects(pv), getHealth(pv)]);
+        const [p, h] = await Promise.all([getProjects(previewRole), getHealth(previewRole)]);
+        if (request !== dataRequest.current) return;
         setProjects(p.projects);
         setHealth(h);
         setProjectsLoaded(true);
         return;
       } catch (e) {
+        if (request !== dataRequest.current) return;
         if (e instanceof ApiError && e.status !== 0 && e.status < 500) {
           setLoadError(errorText(e));
           break;
@@ -101,41 +104,37 @@ export default function AppShell({
         else await new Promise((r) => setTimeout(r, 600 * (attempt + 1)));
       }
     }
-    setProjectsLoaded(true);
-  }, [canPick, preview]);
+    if (request === dataRequest.current) setProjectsLoaded(true);
+  }, [previewRole]);
 
   useEffect(() => {
     void refreshData();
   }, [refreshData]);
 
   useEffect(() => {
-    getSuggestions(previewRole).then((r) => setGroups(r.groups)).catch(() => {});
-  }, []);
-
-  // The as-of date is a property of the workspace, not of the demo corpus. A
-  // workbook whose records start in October has nothing to say as of an August
-  // morning, and every question would come back empty.
-  const [asOfTouched, setAsOfTouched] = useState(false);
-  useEffect(() => {
-    if (asOfTouched) return;
-    const fallback = health?.as_of_default ?? "";
-    if (fallback && fallback !== asOf) setAsOf(fallback);
-  }, [health?.as_of_default, asOfTouched, asOf]);
+    let active = true;
+    getSuggestions(previewRole).then((r) => {
+      if (active) setGroups(r.groups);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [previewRole]);
 
   const run = useCallback(
-    async (q: string, d: string) => {
+    async (q: string, d: string, role = previewRole) => {
+      const request = ++answerRequest.current;
       setBusy(true);
       setError(null);
       setView("search");
       try {
-        setAnswer(await ask(q, d || effectiveAsOf, previewRole));
+        const result = await ask(q, d || LATEST_AS_OF, role);
+        if (request === answerRequest.current) setAnswer(result);
       } catch (e) {
-        setError(errorText(e));
+        if (request === answerRequest.current) setError(errorText(e));
       } finally {
-        setBusy(false);
+        if (request === answerRequest.current) setBusy(false);
       }
     },
-    [canPick, preview, effectiveAsOf],
+    [previewRole],
   );
 
   // deep link: /ui/app?q=…&as_of=…
@@ -149,7 +148,7 @@ export default function AppShell({
                       "guard", "status", "bench", "workspace", "map"].includes(requested)) {
       setView(requested as View);
     }
-    if (d) { setAsOf(d); setAsOfTouched(true); }
+    if (d) setSelectedAsOf(d);
     if (q) {
       setQuestion(q);
       void run(q, d ?? "2026-08-12");
@@ -171,14 +170,24 @@ export default function AppShell({
   };
 
   const switchAsOf = (d: string) => {
-    setAsOfTouched(true);
-    setAsOf(d);
+    setSelectedAsOf(d);
     if (answer) void run(answer.question, d);
   };
 
   const changePreview = (r: Role | "") => {
+    ++dataRequest.current;
+    ++answerRequest.current;
     setPreview(r);
-    if (answer) void run(answer.question, asOf);
+    setAnswer(null);
+    setBusy(false);
+    setError(null);
+    setHealth(null);
+    setProjects([]);
+    setProjectsLoaded(false);
+    setGroups([]);
+    setTimelineProject("");
+    setOpenProject(null);
+    if (answer) void run(answer.question, selectedAsOf ?? "", r || null);
   };
 
   const pickProject = (p: Project) => {
@@ -192,8 +201,9 @@ export default function AppShell({
   }, [groups]);
 
   const doLogout = async () => {
-    await logout().catch(() => {});
+    ++answerRequest.current;
     setAnswer(null);
+    await logout().catch(() => {});
     await onSessionChange();
     navigate("/");
   };
@@ -230,7 +240,7 @@ export default function AppShell({
               <Link to="/signup" className="btn-primary sm">Create workspace</Link>
             </>
           )}
-          <DateSelector value={asOf || (health?.as_of_default ?? "")} onChange={switchAsOf} />
+          <DateSelector value={asOf} latestRecord={health?.as_of_default} onChange={switchAsOf} />
         </div>
       </header>
 
@@ -330,6 +340,7 @@ export default function AppShell({
             projectId={openProject.id}
             projectName={openProject.name}
             asOf={effectiveAsOf}
+            preview={previewRole}
             onAsk={(q) => { setQuestion(q); void run(q, effectiveAsOf); }}
           />
         )}
@@ -337,7 +348,7 @@ export default function AppShell({
         {view === "timeline" && (
           <TimelineView
             projects={projects} projectId={timelineProject} onProject={setTimelineProject}
-            asOf={effectiveAsOf}
+            asOf={effectiveAsOf} preview={previewRole}
           />
         )}
 
@@ -346,8 +357,8 @@ export default function AppShell({
         )}
 
         {view === "map" && <MapView asOf={effectiveAsOf} preview={previewRole} />}
-        {view === "guard" && <DraftGuard asOf={effectiveAsOf} />}
-        {view === "status" && <SystemStatus />}
+        {view === "guard" && <DraftGuard key={previewRole ?? ""} asOf={effectiveAsOf} preview={previewRole} />}
+        {view === "status" && <SystemStatus preview={previewRole} />}
         {view === "bench" && <BenchmarkView />}
 
         {view === "workspace" && (

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { ApiError, getProject } from "../api";
-import type { ProjectDetail, ProjectRecord } from "../types";
+import type { ProjectDetail, ProjectRecord, Role } from "../types";
 import { shortId } from "../lib/format";
 import DecisionTimeline from "./DecisionTimeline";
 
@@ -22,11 +22,13 @@ export default function ProjectView({
   projectId,
   projectName,
   asOf,
+  preview,
   onAsk,
 }: {
   projectId: string;
   projectName: string;
   asOf: string;
+  preview: Role | null;
   onAsk: (question: string) => void;
 }) {
   const [data, setData] = useState<ProjectDetail | null>(null);
@@ -37,7 +39,7 @@ export default function ProjectView({
     let live = true;
     setLoading(true);
     setError(null);
-    getProject(projectId, asOf)
+    getProject(projectId, asOf, preview)
       .then((d) => live && setData(d))
       .catch((e) => {
         if (!live) return;
@@ -48,7 +50,7 @@ export default function ProjectView({
     return () => {
       live = false;
     };
-  }, [projectId, asOf]);
+  }, [projectId, asOf, preview]);
 
   const name = data?.project.project_name ?? projectName;
 
