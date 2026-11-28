@@ -34,6 +34,19 @@ Showing what was **rejected** is the point. A demo that only shows the right ans
 
 ---
 
+## Read first
+
+| Document | What it covers |
+|---|---|
+| [docs/PROJECT_OVERVIEW.md](docs/PROJECT_OVERVIEW.md) | the problem, the questions it answers, what "correct" means |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | the five layers, the resolution order, the model boundary |
+| [docs/API_CONTRACT.md](docs/API_CONTRACT.md) | every endpoint and the `Answer` object |
+| [docs/DATABASE_SCHEMA.md](docs/DATABASE_SCHEMA.md) | the SQLite tables and the authority/access model |
+| [docs/DECISIONS.md](docs/DECISIONS.md) | why a claim ledger, why SQLite, why the model is not allowed to answer |
+| [docs/EVALUATION.md](docs/EVALUATION.md) | the scoreboard, regenerated from the code |
+| [docs/TEAM_ASSIGNMENTS.md](docs/TEAM_ASSIGNMENTS.md) · [docs/WORKFLOW.md](docs/WORKFLOW.md) | who owns what, and how we work |
+| [AGENTS.md](AGENTS.md) | the rules for every contributor and AI agent on this repo |
+
 ## Results
 
 `python -m conflux bench` — all 14 shipped practice queries, scored per axis:
@@ -212,6 +225,25 @@ bench/keys.json  hand-written expectations for the 14 practice queries
 | Final sentence | template, optional LLM rewrite | rewrite is rejected if it introduces a number, date or record id not in the fact sheet |
 
 ---
+
+## Relationship to the original starter plan
+
+This repository began as a five-person starter kit that proposed **Node.js +
+Express + MongoDB** with a `frontend/ backend/ document-processing/ ai-retrieval/`
+split. That plan is superseded, and the reasoning is in
+[docs/DECISIONS.md](docs/DECISIONS.md): the judged dataset is a workbook whose
+answer is determined by a record's **status** and **timestamp**, not by how
+similar its text is to the question. A retrieval-first design loses most of the
+track's marks on this corpus.
+
+The team structure survived the change — the same five roles now own Python and
+React files. [docs/TEAM_ASSIGNMENTS.md](docs/TEAM_ASSIGNMENTS.md) has the current
+boundaries. The original documents remain readable on the `archive/team-blueprint`
+branch:
+
+```bash
+git show archive/team-blueprint:docs/ARCHITECTURE.md
+```
 
 ## What is not claimed
 

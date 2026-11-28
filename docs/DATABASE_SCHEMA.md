@@ -1,0 +1,85 @@
+# Database Schema
+
+Senior 1 owns this file and the schema. It is SQLite: one file, `data/corpus.db`,
+created from scratch by `make ingest` (idempotent — it drops and rebuilds).
+
+The full DDL lives in `src/conflux/ingest.py` (`SCHEMA` constant). This document
+is the contract other members code against.
+
+---
+
+## `record` — one row per organisational artefact (670 rows)
+
+| Column | Type | Notes |
+|---|---|---|
+| `record_id` | TEXT PK | `D###` document, `M###` message, `T###` task, `N###` meeting |
+| `kind` | TEXT | `document` · `message` · `task` · `meeting` |
+| `project_id` | TEXT | `P001`…`P020` |
+| `ts` | TEXT | ISO-8601, normalised on ingest |
+| `author_id` | TEXT | → `person.person_id` |
+| `visibility` | TEXT | `Internal` · `Restricted` |
+| `status` | TEXT | documents: `Approved`/`Reference`/`Draft`/`Unapproved`; meetings: `Ratified`; messages: `Chatter`; tasks: `Task` |
+| `title` | TEXT | document title, or channel for a message |
+| `body` | TEXT | the text every claim is extracted from |
+| `supersedes` | TEXT | document id this one replaces (from `supersedes_doc`) |
+| `source_doc` | TEXT | tasks only — the decision record they came from |
+| `authority` | INTEGER | derived from `status`; see ranks below |
+
+Index: `(project_id, visibility, ts)`.
+
+## `claim` — one structured assertion per record (240 rows)
+
+| Column | Type | Notes |
+|---|---|---|
+| `claim_id` | TEXT PK | `C-<record_id>` |
+| `record_id` | TEXT FK | → `record` |
+| `project_id` | TEXT | denormalised for lookup |
+| `attribute` | TEXT | one of 10 closed values; NULL for records that carry a value but no attribute name (inherited) |
+| `value` | TEXT | e.g. `Tuesday 10:00` |
+| `status` | TEXT | copied from `record.status` — **never inferred from text** |
+| `ts` | TEXT | copied from `record.ts` |
+| `visibility` | TEXT | copied — the access gate needs it without a join |
+| `reason` | TEXT | why the value changed |
+| `replaced_value` | TEXT | the value this one supersedes |
+| `alternative` | TEXT | the rejected option named in a meeting |
+| `confidence` | REAL | extraction confidence |
+| `extractor` | TEXT | e.g. `rule:final_revision` — provenance of the extraction |
+| `authority` | INTEGER | copied from `record.authority` |
+
+Index: `(project_id, attribute, status, ts)`.
+
+## `project` (20) · `person` (30) · `meta` · `query_log`
+
+| Table | Purpose |
+|---|---|
+| `project` | `project_id`, `project_name` — the spoken name used for intent matching |
+| `person` | `person_id`, `name`, `team`, `role` — for "who approved / who to ask" |
+| `meta` | build info incl. `schema_version`; a stale DB refuses to open |
+| `query_log` | audit: every question, verdict, citations, withheld count, latency |
+
+---
+
+## Authority ranks (single source of truth: `config.AUTHORITY`)
+
+```
+Approved 5 · Ratified 4 · Reference 3 · Draft 2 · Unapproved 1 · Chatter 0 · Task 0
+```
+
+## Access model (from the workbook's `Access_Rules` sheet)
+
+| Role | Allowed visibility |
+|---|---|
+| `External` | *(none)* |
+| `Staff` | `Internal` |
+| `Manager` | `Internal`, `Restricted` |
+
+Exactly four projects — **P005, P010, P015, P020** — are entirely Restricted, so
+they are invisible to `Staff` and every question about them is a refusal.
+
+## Rules for changing the schema
+
+1. Bump `SCHEMA_VERSION` in `ingest.py`. `connect()` refuses a mismatch and tells
+   you to re-ingest, which is what protects a running demo.
+2. Update this file in the same commit.
+3. Update `docs/API_CONTRACT.md` if the change surfaces in the API.
+4. `make ingest && make test && make bench` must pass before you push.
