@@ -140,6 +140,61 @@ role × every project (`tests/test_auth.py`).
 
 ---
 
+## Two engines, one answer object
+
+The brief calls the advanced tier "hybrid retrieval". This is it, made explicit:
+
+| Mode | When it runs | What decides the answer |
+|---|---|---|
+| **ledger** | the question is about a decision and the ledger has it | the claim ledger — deterministic, no model call |
+| **rag** | the ledger abstains, retrieval finds evidence | the model writes prose from the retrieved records |
+| **extractive** | same, but the model is unreachable | the records themselves, ranked |
+
+`/ask` reports which one ran in `mode`, and the UI shows it as a badge, so a
+judge can see when the model is being used and when it is not. Every citation the
+model returns is checked against the records it was shown — an invented id is
+dropped before it can reach the screen.
+
+**The ledger is not optional.** Retrieval cannot out-vote it: BM25 ranking is
+multiplied by authority and demoted for anything another record supersedes, so the
+approved decision outranks the message that merely repeats the old one.
+
+## Any workbook, not just ours
+
+Uploads used to require six exact sheet names and twelve exact column names. The
+organiser's stress-test variant — `Staff_Directory`, `Initiatives`, `Action_Items`,
+`record_id`/`initiative_id`/`lifecycle_status`/`access_level`/`replaces_record_id` —
+failed on the first line.
+
+`schema_map.py` resolves sheets and columns by alias, reports exactly what it mapped
+(`Staff_Directory → people`, `full_name → name`), seeds the tenant's access matrix
+from an `Access_Rules` sheet when one exists, and falls back to a structural
+extractor for wording it has never seen. Nothing is guessed silently.
+
+| | organiser corpus | variant v2 |
+|---|---|---|
+| sheets | 6 canonical | `Staff_Directory`, `Initiatives`, `Action_Items` … |
+| ids | `P001` / `D003` | `PRJ-101` / `REC-117` |
+| levels | Internal, Restricted | Public, Internal, Confidential, Restricted |
+| roles | External, Staff, Manager | External, Contributor, Lead, Executive |
+| ingestion | 670 records, 240 claims | **736 records, 146 claims, 98% coverage** |
+| answering | 14/14 benchmark | its own questions: retention 365 (was 180), rotation 30 (was 90) |
+
+## Asking like a person
+
+"i want beacon not atlas" used to answer about **Atlas**: project matching returned
+the first project whose first word appeared anywhere in the sentence. It now scores
+candidates (exact name > all words > distinctive word > near-identical spelling),
+honours negation and its own clause, and refuses to choose when two projects are
+named:
+
+| question | before | now |
+|---|---|---|
+| `i want beacon not atlas` | Atlas (wrong, confident) | Beacon, Atlas excluded |
+| `instead of ember mobile, what about cedar onboarding?` | Ember | Cedar, Ember excluded |
+| `compare atlas and beacon` | Atlas | *"That could be more than one project…"* |
+| `what is the release window?` | Atlas | *"I couldn't identify which project…"* |
+
 ## The interface
 
 `make serve` → **http://127.0.0.1:8000/ui/**

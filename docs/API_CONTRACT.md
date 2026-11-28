@@ -155,6 +155,33 @@ appear in the record text — a claim the source does not support is rejected `4
 > it. `claims_by_model` in an ingestion report is therefore always `0` by
 > construction.
 
+## Retrieval and generation
+
+`POST /ask` now has two engines, and the response says which one ran:
+
+| `mode` | When | Meaning |
+|---|---|---|
+| `ledger` | the claim ledger has an authoritative value | deterministic; no model call |
+| `rag` | the ledger abstains, retrieval finds evidence | model writes prose from those records |
+| `extractive` | same, but the model is unreachable | the most relevant records are returned instead |
+
+Every `cites` entry the model returns is checked against the records it was shown;
+anything else is dropped. Retrieval itself is filtered by access and as-of **inside
+the query**, so nothing above the viewer's clearance enters the candidate set.
+
+### `GET /projects/{project_id}`
+The project page: the project, its records, its claims and its decision timeline,
+all access-filtered. `withheld` counts records above the viewer's level (count only).
+
+```json
+{"ok": true,
+ "project": {"project_id": "P001", "project_name": "Atlas checkout"},
+ "records": [{"record_id": "D003", "kind": "document", "status": "Approved", "...": "..."}],
+ "claims":  [{"attribute": "release window", "value": "Tuesday 10:00", "status": "Approved"}],
+ "timeline": [{"at": "2026-08-05", "value": "Friday 18:00", "status": "Approved"}],
+ "withheld": 0}
+```
+
 ## Cost
 
 ### `GET /cost`

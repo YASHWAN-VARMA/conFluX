@@ -33,31 +33,46 @@ class WorkbookError(ValueError):
 
 # ───────────────────────────────────────────────────────────── inspect
 def inspect_workbook(path: Path) -> dict:
-    """Cheap structural validation before we write anything."""
+    """Work out what this workbook is, before we write anything.
+
+    We no longer require a fixed set of sheet names: a file is valid if we can
+    find a documents or messages table with the columns we need. The mapping is
+    returned so the upload report can show exactly how their columns were read.
+    """
+    from . import schema_map
+
     try:
-        sheets = pd.ExcelFile(path).sheet_names
+        report = schema_map.inspect(path)
     except Exception as exc:                        # noqa: BLE001
         raise WorkbookError(f"that file could not be read as a spreadsheet ({exc})") from exc
 
-    missing = [s for s in REQUIRED_SHEETS if s not in sheets]
-    if missing:
+    if not report["ok"]:
         raise WorkbookError(
-            "the workbook is missing these sheets: " + ", ".join(missing)
-            + ". Expected: " + ", ".join(REQUIRED_SHEETS))
+            "; ".join(report["errors"]) or
+            "that workbook does not contain recognisable documents or messages.")
 
-    counts = {}
-    for name in REQUIRED_SHEETS:
-        try:
-            counts[name] = int(pd.read_excel(path, sheet_name=name).shape[0])
-        except Exception as exc:                    # noqa: BLE001
-            raise WorkbookError(f"sheet '{name}' could not be read ({exc})") from exc
+    for entity, info in report["sheets"].items():
+        if info["missing_required"]:
+            report["errors"].append(
+                f"sheet '{info['sheet']}' ({entity}) is missing "
+                f"{', '.join(info['missing_required'])} — skipped")
 
-    empty = [k for k, v in counts.items() if v == 0]
-    if len(empty) >= len(REQUIRED_SHEETS) - 1:
-        raise WorkbookError("the workbook is empty")
+    counts = {i["sheet"]: i["rows"] for i in report["sheets"].values()}
+    if not any(counts.values()):
+        raise WorkbookError("the workbook has the right columns but no rows")
 
-    return {"ok": True, "sheets": counts, "missing": [], "empty_sheets": empty,
-            "sha256": hashlib.sha256(Path(path).read_bytes()).hexdigest()[:16]}
+    return {
+        "ok": True,
+        "sheets": counts,
+        "mapping": {e: i["columns"] for e, i in report["sheets"].items()},
+        "sheet_names": {e: i["sheet"] for e, i in report["sheets"].items()},
+        "unmapped_columns": {e: i["unmapped_columns"] for e, i in report["sheets"].items()
+                             if i["unmapped_columns"]},
+        "missing": [],
+        "empty_sheets": [k for k, v in counts.items() if v == 0],
+        "warnings": report["errors"],
+        "sha256": hashlib.sha256(Path(path).read_bytes()).hexdigest()[:16],
+    }
 
 
 # ───────────────────────────────────────────────────────────── ingest
@@ -116,9 +131,11 @@ def ingest_workbook(con: sqlite3.Connection, path: Path, company_id: str,
     model_claims: list = []
 
     total_claims = len(claims) + len(model_claims)
+    # count by record kind, never by id prefix: another workbook's ids are REC-…
+    kind_of = {r.record_id: r.kind for r in records}
     docs = sum(1 for r in records if r.kind == "document")
     docs_with_claim = len({c.record_id for c in claims + model_claims
-                           if c.record_id.startswith(prefix + "D")})
+                           if kind_of.get(c.record_id) == "document"})
 
     report.update({
         **stats,
@@ -168,7 +185,10 @@ def store_upload(con: sqlite3.Connection, upload, company_id: str,
     try:
         report = ingest_workbook(con, target, company_id,
                                  slug=_company_slug(con, company_id))
-        status = "ok" if not report.get("needs_review_count") else "partial"
+        # "partial" means we lost decision coverage, not that a couple of notes
+        # need a human glance: the review queue is a feature, not a failure.
+        cov = (report.get("coverage") or {}).get("percent", 100)
+        status = "ok" if cov >= 60 else "partial"
     except WorkbookError as exc:
         con.execute(
             "INSERT INTO upload (upload_id,company_id,filename,sha256,uploaded_by,"

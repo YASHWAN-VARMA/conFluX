@@ -4,6 +4,7 @@ import BenchmarkView from "./components/BenchmarkView";
 import DateSelector from "./components/DateSelector";
 import DraftGuard from "./components/DraftGuard";
 import Link from "./components/Link";
+import ProjectView from "./components/ProjectView";
 import ProjectsView from "./components/ProjectsView";
 import SearchHistory from "./components/SearchHistory";
 import SearchInterface from "./components/SearchInterface";
@@ -61,6 +62,7 @@ export default function AppShell({
   const [groups, setGroups] = useState<SuggestionGroup[]>([]);
   const [health, setHealth] = useState<Health | null>(null);
   const [timelineProject, setTimelineProject] = useState("");
+  const [openProject, setOpenProject] = useState<{ id: string; name: string } | null>(null);
   // admin-only: look at the answer another role would get. Server-enforced.
   const [preview, setPreview] = useState<Role | "">("");
 
@@ -143,8 +145,8 @@ export default function AppShell({
   };
 
   const pickProject = (p: Project) => {
-    setQuestion(`Tell me everything about ${p.project_name}`);
-    void run(`Tell me everything about ${p.project_name}`, asOf);
+    setOpenProject({ id: p.project_id, name: p.project_name });
+    setView("project");
   };
 
   const examples = useMemo(() => {
@@ -205,7 +207,8 @@ export default function AppShell({
         )}
         {ITEMS.map(([v, label]) => (
           <button
-            key={v} type="button" className={v === view ? "on" : ""}
+            key={v} type="button"
+            className={v === view || (v === "projects" && view === "project") ? "on" : ""}
             aria-current={v === view ? "page" : undefined}
             onClick={() => setView(v)}
           >
@@ -279,6 +282,15 @@ export default function AppShell({
             projects={projects} loaded={projectsLoaded}
             onPick={pickProject}
             onTimeline={(p) => { setTimelineProject(p.project_id); setView("timeline"); }}
+          />
+        )}
+
+        {view === "project" && openProject && (
+          <ProjectView
+            projectId={openProject.id}
+            projectName={openProject.name}
+            asOf={asOf}
+            onAsk={(q) => { setQuestion(q); void run(q, asOf); }}
           />
         )}
 

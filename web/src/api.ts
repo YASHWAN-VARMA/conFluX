@@ -68,6 +68,10 @@ export const getBench = () => json<BenchResult>("/bench");
 export const getLog = (limit = 30) =>
   json<{ entries: LogEntry[] }>(`/log?limit=${limit}`);
 export const getCost = () => json<Cost>("/cost");
+export const getProject = (projectId: string, asOf: string) =>
+  json<import("./types").ProjectDetail>(
+    `/projects/${encodeURIComponent(projectId)}?as_of=${encodeURIComponent(`${asOf}T23:59:59`)}`);
+
 export const getTimeline = (projectId: string, asOf: string) =>
   json<TimelineResponse>(
     `/timeline/${encodeURIComponent(projectId)}?as_of=${encodeURIComponent(`${asOf}T09:00:00`)}`,

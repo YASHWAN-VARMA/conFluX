@@ -39,10 +39,43 @@ PATTERNS: list[tuple[str, re.Pattern]] = [
         r"We should consider\s+(?P<value>.+?),\s*but it is not signed off", re.I)),
 ]
 
+# A second, equally regular grammar: the organiser's stress-test variant. Kept
+# separate from PATTERNS so the original corpus still matches through the same
+# first-tier rules and its benchmark cannot move.
+VARIANT_PATTERNS: list[tuple[str, re.Pattern]] = [
+    ("baseline_approval", re.compile(
+        r"Baseline approval:\s*(?P<attr>[a-z][a-z0-9 _/-]{2,40}?)\s+set to\s+"
+        r"(?P<value>[^.;]+?)\s+for initial rollout", re.I)),
+    ("amended_decision", re.compile(
+        r"Amended decision:\s*(?P<attr>[a-z][a-z0-9 _/-]{2,40}?)\s+updated to\s+"
+        r"(?P<value>[^,;.]+?),\s*superseding\s+(?P<old>[^;.]+?);\s*"
+        r"rationale:\s*(?P<reason>.+?)\.?$", re.I)),
+    ("draft_proposal", re.compile(
+        r"Draft proposal for\s+[^:]+:\s*(?P<attr>[a-z][a-z0-9 _/-]{2,40}?)\s*=\s*"
+        r"(?P<value>[^.;]+?)\.", re.I)),
+    ("historical_baseline", re.compile(
+        r"Historical baseline used\s+(?P<value>[^;.]+?)\s*;", re.I)),
+    ("rejected_option", re.compile(
+        r"Option of\s+(?P<value>.+?)\s+was floated in review but explicitly rejected",
+        re.I)),
+    ("signoff", re.compile(
+        r"signed off on\s+(?P<value>.+?)\s+for\s+(?P<attr>[a-z][a-z0-9 _/-]{2,40}?)"
+        r"\s*;\s*proposal\s+(?P<alt>.+?)\s+remains unapproved", re.I)),
+]
+
+# Last resort, for a workbook whose wording we have never seen. It only fires
+# when no known grammar matched, so it can never change an answer on a corpus we
+# already understand. Lower confidence, and never on chatter.
+GENERIC = re.compile(
+    r"\b(?P<attr>[a-z][a-z0-9 _/-]{2,36}?)\s+"
+    r"(?:is|are|set to|updated to|changed to|raised to|lowered to|reduced to|=)\s+"
+    r"(?P<value>\d[^,.;]{0,40}|[A-Z][A-Za-z0-9 .%/-]{1,40})", re.I)
+
 # Records whose text carries a value but never an attribute name; the resolver
 # inherits the project's attribute for these.
 NO_ATTRIBUTE = {"historical_reference", "rejected_alternative",
-                "stale_mention", "unsigned_suggestion"}
+                "stale_mention", "unsigned_suggestion",
+                "historical_baseline", "rejected_option"}
 
 _ATTR_CLEAN = re.compile(r"\s+")
 
@@ -68,7 +101,7 @@ def extract_claim(record: Record) -> Claim | None:
         return None
 
     text = " ".join((record.body or "").split())
-    for name, rx in PATTERNS:
+    for name, rx in PATTERNS + VARIANT_PATTERNS:
         m = rx.search(text)
         if not m:
             continue
@@ -92,6 +125,26 @@ def extract_claim(record: Record) -> Claim | None:
             confidence=1.0,
             extractor=f"rule:{name}",
         )
+
+    # nothing we recognise: try the structural fallback on decision records only
+    if record.kind in ("document", "meeting"):
+        m = GENERIC.search(text)
+        if m:
+            attr = _norm_attr(m.group("attr"))
+            value = _norm_value(m.group("value"))
+            if attr and value and len(attr.split()) <= 4:
+                return Claim(
+                    claim_id=f"C-{record.record_id}",
+                    record_id=record.record_id,
+                    project_id=record.project_id,
+                    attribute=attr,
+                    value=value,
+                    status=record.status,
+                    ts=record.ts,
+                    visibility=record.visibility,
+                    confidence=0.7,
+                    extractor="generic",
+                )
     return None
 
 
@@ -108,6 +161,7 @@ def infer_project_attributes(claims: list[Claim]) -> dict[str, str]:
 
 
 def extract_all(records: list[Record]) -> tuple[list[Claim], dict]:
+    _kind_of = {r.record_id: r.kind for r in records}
     claims = [c for c in (extract_claim(r) for r in records) if c]
     attrs = infer_project_attributes(claims)
     for c in claims:
@@ -121,10 +175,10 @@ def extract_all(records: list[Record]) -> tuple[list[Claim], dict]:
         "with_claim_and_attribute": len(covered & {d.record_id for d in docs}),
         "documents_total": sum(1 for r in records if r.kind == "document"),
         "documents_with_claim": len({c.record_id for c in claims
-                                     if c.record_id.startswith("D")}),
+                                     if _kind_of.get(c.record_id) == "document"}),
         "messages_total": sum(1 for r in records if r.kind == "message"),
         "messages_with_claim": len({c.record_id for c in claims
-                                    if c.record_id.startswith("M")}),
+                                    if _kind_of.get(c.record_id) == "message"}),
         "distinct_attributes": len({c.attribute for c in claims if c.attribute}),
         "attributes": sorted({c.attribute for c in claims if c.attribute}),
         "rule_coverage_pct": round(

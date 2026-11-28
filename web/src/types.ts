@@ -6,6 +6,7 @@ export type Role = "External" | "Staff" | "Manager";
 export type View =
   | "home"
   | "search"
+  | "project"
   | "projects"
   | "timeline"
   | "history"
@@ -69,6 +70,8 @@ export interface Answer {
   check: Record<string, string | null>;
   ask_whom: PersonRef[];
   latency_ms: number;
+  /** which engine answered: the deterministic ledger, or retrieval + model */
+  mode?: "ledger" | "rag" | "extractive" | string;
   principal?: {
     auth: "demo" | "session";
     role: string;
@@ -132,6 +135,38 @@ export interface BenchRow {
 export interface BenchResult {
   summary: Record<string, number>;
   rows: BenchRow[];
+}
+
+export interface ProjectRecord {
+  record_id: string;
+  kind: string;
+  ts: string;
+  status: string;
+  visibility: string;
+  title: string | null;
+  body: string | null;
+  author_id: string | null;
+}
+
+export interface ProjectClaim {
+  claim_id: string;
+  record_id: string;
+  attribute: string | null;
+  value: string | null;
+  status: string;
+  ts: string;
+  reason: string | null;
+  replaced_value: string | null;
+}
+
+export interface ProjectDetail {
+  ok: boolean;
+  project: { project_id: string; project_name: string };
+  records: ProjectRecord[];
+  claims: ProjectClaim[];
+  timeline: TimelinePoint[];
+  withheld?: number;
+  hidden?: boolean;
 }
 
 export interface TimelineResponse {

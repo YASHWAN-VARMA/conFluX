@@ -89,6 +89,8 @@ class Answer:
     ask_whom: list[dict[str, Any]] = field(default_factory=list)
     latency_ms: int = 0
     cached: bool = False
+    # which engine produced this: the deterministic ledger, or retrieval + model
+    mode: str = "ledger"
 
     def to_dict(self) -> dict[str, Any]:
         d = asdict(self)

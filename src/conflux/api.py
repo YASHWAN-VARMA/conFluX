@@ -56,13 +56,13 @@ def _principal(session: str | None, body_role: str | None,
         if s:
             role = s["viewer_role"]
             previewed = None
-            if s["role"] == "admin" and preview in ("External", "Staff", "Manager"):
+            if s["role"] == "admin" and preview:
                 role, previewed = preview, preview
             return {"company_id": s["company_id"], "role": role,
                     "user_id": s["user_id"], "auth": "session",
                     "company_name": s["company_name"], "app_role": s["role"],
                     "preview_as": previewed}
-    role = body_role if body_role in ("External", "Staff", "Manager") else "Staff"
+    role = body_role or "Staff"
     return {"company_id": DEMO, "role": role, "user_id": None, "auth": "demo",
             "company_name": "Atlas (demo workspace)", "app_role": None}
 
@@ -70,14 +70,15 @@ def _principal(session: str | None, body_role: str | None,
 # ─────────────────────────────────────────────────────────── models
 class AskRequest(BaseModel):
     question: str = Field(min_length=3, max_length=500)
-    role: str = Field(default="Staff", pattern="^(External|Staff|Manager)$")
+    # free-form: the tenant's access matrix decides which roles exist, so a
+    # workbook may legitimately use Contributor / Lead / Executive.
+    role: str = Field(default="Staff", max_length=40)
     as_of: str | None = None
     project_id: str | None = None
     attribute: str | None = None
     narrate: bool = False
     # honoured only for an admin session; ignored for everyone else
-    preview_role: str | None = Field(default=None,
-                                     pattern="^(External|Staff|Manager)$")
+    preview_role: str | None = Field(default=None, max_length=40)
 
 
 class SignupRequest(BaseModel):
@@ -507,6 +508,21 @@ def cost() -> dict:
 @app.get("/questions")
 def questions() -> dict:
     return {"groups": GROUPS}
+
+
+@app.get("/projects/{project_id}")
+def project(project_id: str, role: str = "Staff",
+            as_of: str | None = None,
+            conflux_session: str | None = Cookie(default=None)) -> dict:
+    """One project, its records and its decision history, access-filtered."""
+    from .answers import project_detail
+
+    con = connect()
+    who = _principal(conflux_session, role)
+    got = project_detail(con, project_id, who["role"], who["company_id"], as_of)
+    if not got.get("ok"):
+        raise HTTPException(404, "no such project in this workspace")
+    return got
 
 
 @app.get("/timeline/{project_id}")

@@ -98,17 +98,91 @@ def parse_when(question: str) -> str | None:
     return None
 
 
+CONTRAST = re.compile(
+    r"\b(?:not|instead\s+of|rather\s+than|except|other\s+than|don'?t\s+want|"
+    r"do\s+not\s+want|isn'?t|is\s+not|no)\b", re.I)
+
+FUZZY_MIN = 0.86
+
+
+def _tokens(text: str) -> list[str]:
+    return [w for w in re.split(r"[^a-z0-9]+", text.lower()) if w]
+
+
+def _contrast_spans(question: str) -> list[tuple[int, int]]:
+    """Character ranges that follow a negation word: 'not atlas' → 'atlas'."""
+    spans = []
+    for m in CONTRAST.finditer(question):
+        tail = question[m.end():m.end() + 48]
+        stop = re.search(r"[,;.!?]|\bbut\b|\bwhat about\b|\band then\b", tail, re.I)
+        end = m.end() + (stop.start() if stop else len(tail))
+        spans.append((m.end(), end))
+    return spans
+
+
+def score_projects(con: sqlite3.Connection, question: str,
+                   company_id: str = "demo") -> list[dict[str, Any]]:
+    """Every project the question plausibly names, best first, with a reason.
+
+    Deliberately *not* fuzzy on ids (edge case 17): a project is matched on its
+    name, by exact phrase, then by all of its words, then by a distinctive word,
+    and only then by a typo-tolerant ratio above FUZZY_MIN.
+    """
+    import difflib
+
+    q = " " + " ".join(_tokens(question)) + " "
+    spans = _contrast_spans(question)
+    negated = " " + " ".join(
+        w for a, b in spans for w in _tokens(question[a:b])) + " "
+    out: list[dict[str, Any]] = []
+
+    for name, pid in _projects(con, company_id):
+        words = _tokens(name)
+        if not words:
+            continue
+        phrase = " " + " ".join(words) + " "
+        how, score = None, 0.0
+        if phrase in q:
+            how, score = "exact", 1.0
+        elif all(f" {w} " in q for w in words):
+            how, score = "all-words", 0.9
+        elif any(f" {w} " in q for w in words):
+            # a distinctive word is enough, but never a word another project shares
+            how, score = "word", 0.75
+        else:
+            # typo tolerance, but only for a near-identical *full* name: matching
+            # one word loosely turns "release" into "tidal releases".
+            best = max((difflib.SequenceMatcher(None, phrase.strip(), " ".join(_tokens(question[i:i + len(name) + 4])))
+                        .ratio() for i in range(max(1, len(question) - len(name)))), default=0.0)
+            if best >= 0.92:
+                how, score = "fuzzy", 0.4
+
+        if not how:
+            continue
+        excluded = any(f" {w} " in negated for w in words)
+        out.append({"project_id": pid, "project_name": name, "score": score,
+                    "how": how, "excluded": excluded})
+
+    # ids always beat words, and cannot be negated by accident
+    m = re.search(r"\b(p\d{3})\b", question.lower())
+    if m:
+        out.insert(0, {"project_id": m.group(1).upper(), "project_name": m.group(1).upper(),
+                       "score": 1.2, "how": "id", "excluded": False})
+
+    out.sort(key=lambda d: (-d["score"], d["excluded"]))
+    return out
+
+
 def extract_project(con: sqlite3.Connection, question: str,
                     company_id: str = "demo") -> str | None:
-    q = question.lower()
-    for name, pid in sorted(_projects(con, company_id), key=lambda x: len(x[0]), reverse=True):
-        if name in q:
-            return pid
-    for name, pid in _projects(con, company_id):
-        if name.split()[0] in q:
-            return pid
-    m = re.search(r"\b(p\d{3})\b", q)
-    return m.group(1).upper() if m else None
+    """The single project the question is about — or None when it is not settled."""
+    cands = [c for c in score_projects(con, question, company_id) if not c["excluded"]]
+    if not cands:
+        return None
+    top = cands[0]
+    rivals = [c for c in cands[1:]
+              if c["project_id"] != top["project_id"] and c["score"] >= top["score"] - 0.06]
+    return None if rivals else top["project_id"]
 
 
 def extract_attribute(con: sqlite3.Connection, question: str,
@@ -131,13 +205,24 @@ def parse(con: sqlite3.Connection, question: str,
     if kind == "approver" and "who owns" in q and "approv" not in q:
         kind = "approver"
 
+    candidates = score_projects(con, question, company_id)
+    chosen = [c for c in candidates if not c["excluded"]]
+    rivals = [c for c in chosen[1:]
+              if c["project_id"] != chosen[0]["project_id"]
+              and c["score"] >= chosen[0]["score"] - 0.06] if chosen else []
+
     intent = Intent(
         kind=kind,
-        project_id=extract_project(con, question, company_id),
+        project_id=None if rivals else (chosen[0]["project_id"] if chosen else None),
         attribute=extract_attribute(con, question, company_id),
         as_of=parse_when(question) or default_as_of,
         statement=question if kind == "check" else None,
-        extras={"company_id": company_id},
+        extras={
+            "company_id": company_id,
+            "candidates": candidates[:4],
+            "excluded": [c for c in candidates if c["excluded"]],
+            "ambiguous": rivals if rivals else [],
+        },
     )
 
     if intent.as_of is None:

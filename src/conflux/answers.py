@@ -431,7 +431,14 @@ HANDLERS: dict[str, Callable[..., Answer]] = {
 def answer_question(con: sqlite3.Connection, question: str, role: str,
                     as_of: str | None = None, project_id: str | None = None,
                     attribute: str | None = None,
-                    company_id: str = "demo") -> Answer:
+                    company_id: str = "demo", use_rag: bool = True) -> Answer:
+    """Ledger first, retrieval second.
+
+    The claim ledger is authoritative for decision questions and stays the path
+    that the benchmark scores. When it has nothing to say — a free-form question,
+    a relationship, a name we did not anticipate — we fall back to hybrid
+    retrieval, and let the model write the answer from the records it was shown.
+    """
     intent = parse(con, question, as_of, company_id)
     if project_id:
         intent.project_id = project_id
@@ -439,7 +446,126 @@ def answer_question(con: sqlite3.Connection, question: str, role: str,
         intent.attribute = attribute
     handler = HANDLERS.get(intent.kind, _current)
     try:
-        return handler(con, intent, role, question)
+        ans = handler(con, intent, role, question)
     except Exception:                    # noqa: BLE001 - never 500 on a demo
-        return _empty(question, intent, role,
-                      "I couldn't resolve that safely, so I'm not answering.")
+        ans = _empty(question, intent, role,
+                     "I couldn't resolve that safely, so I'm not answering.")
+    ans.mode = "ledger"
+
+    # Only where the deterministic path gave up. A refusal is a decision, not a
+    # gap: never route an access refusal through retrieval.
+    if use_rag and ans.verdict == Verdict.ABSTAIN:
+        alt = _rag_answer(con, question, intent, role, company_id)
+        if alt is not None:
+            return alt
+    return ans
+
+
+def _rag_answer(con, question: str, intent, role: str,
+                company_id: str) -> Answer | None:
+    """Answer from retrieved records, with the model, or extractively if it is down."""
+    from .rag import generate, to_citations
+    from .retrieve import search
+
+    try:
+        rows = search(con, question, role, company_id, as_of=intent.as_of,
+                      project_id=intent.project_id, attribute=intent.attribute)
+    except Exception:                    # noqa: BLE001
+        return None
+    if not rows:
+        return None
+
+    got = generate(con, question, role, company_id=company_id,
+                   as_of=intent.as_of, project_id=intent.project_id,
+                   attribute=intent.attribute, rows=rows)
+
+    if got and not got["insufficient"]:
+        cites, rest = to_citations(rows, got["cites"], question)
+        ans = Answer(
+            verdict=Verdict.ANSWER, question=question,
+            project_id=intent.project_id, attribute=intent.attribute,
+            as_of=intent.as_of, role=role,
+            citations=[Citation(**c) for c in cites],
+            rejected=[Citation(**c) for c in rest],
+            confidence=got["confidence"], text=got["answer"],
+            intent={"kind": "retrieval", "parser": "hybrid",
+                    "project_id": intent.project_id,
+                    "candidates": intent.extras.get("candidates", [])},
+            mode="rag",
+        )
+        return ans
+
+    if got and got["insufficient"]:
+        ans = _empty(question, intent, role,
+                     got["answer"] or "The records I can see do not answer that.")
+        ans.mode = "rag"
+        ans.ask_whom = _ask_whom(con, intent.project_id) if intent.project_id else []
+        return ans
+
+    # model unreachable (offline, quota): stay useful, stay honest
+    cites, rest = to_citations(rows, [], question)
+    ans = Answer(
+        verdict=Verdict.ANSWER, question=question,
+        project_id=intent.project_id, attribute=intent.attribute,
+        as_of=intent.as_of, role=role,
+        citations=[Citation(**c) for c in cites],
+        rejected=[Citation(**c) for c in rest],
+        confidence=0.5,
+        text=("The model is unavailable, so I am showing the most relevant records "
+              "instead of a written answer."),
+        intent={"kind": "retrieval", "parser": "bm25"},
+        mode="extractive",
+    )
+    return ans
+
+
+def project_detail(con: sqlite3.Connection, project_id: str, role: str,
+                   company_id: str = "demo", as_of: str | None = None) -> dict:
+    """Everything the project page needs, filtered by the viewer's access.
+
+    This exists so "Explore" can open a real page instead of redirecting to a
+    search box: the project, its records, its claims and its decision history.
+    """
+    from .retrieve import allowed_levels
+
+    row = con.execute(
+        "SELECT project_id, project_name FROM project WHERE project_id=? AND company_id=?",
+        (project_id, company_id)).fetchone()
+    if not row:
+        return {"ok": False, "error": "no such project"}
+
+    levels = sorted(allowed_levels(con, company_id, role))
+    if not levels:
+        return {"ok": True, "project": dict(row), "records": [], "claims": [],
+                "timeline": [], "hidden": True}
+
+    marks = ",".join("?" for _ in levels)
+    records = [dict(r) for r in con.execute(
+        f"""SELECT record_id, kind, ts, status, visibility, title, body, author_id
+            FROM record
+            WHERE project_id=? AND company_id=? AND visibility IN ({marks})
+            ORDER BY ts DESC LIMIT 200""",
+        (project_id, company_id, *levels))]
+
+    claims = [dict(r) for r in con.execute(
+        f"""SELECT claim_id, record_id, attribute, value, status, ts, reason,
+                   replaced_value
+            FROM claim
+            WHERE project_id=? AND company_id=? AND visibility IN ({marks})
+            ORDER BY ts DESC""",
+        (project_id, company_id, *levels))]
+
+    timeline = sorted(
+        ({"at": c["ts"][:10], "value": c["value"], "status": c["status"],
+          "record_id": c["record_id"], "reason": c["reason"],
+          "replaces": c["replaced_value"]}
+         for c in claims if c["status"] != "Chatter"),
+        key=lambda x: x["at"])
+
+    withheld = con.execute(
+        f"""SELECT count(*) FROM record
+            WHERE project_id=? AND company_id=? AND visibility NOT IN ({marks})""",
+        (project_id, company_id, *levels)).fetchone()[0]
+
+    return {"ok": True, "project": dict(row), "records": records, "claims": claims,
+            "timeline": timeline, "withheld": withheld, "levels": levels}

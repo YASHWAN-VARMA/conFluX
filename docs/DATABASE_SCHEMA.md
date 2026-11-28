@@ -67,6 +67,20 @@ Index: `(project_id, visibility, ts)`.
 
 Index: `(project_id, attribute, status, ts)`.
 
+## `record_fts` — the retrieval index
+
+`record_id`, `company_id`, `text` (title + body + project name + claim words), an
+FTS5 virtual table with `unicode61`. BM25 ranks it, and ranking multiplies by
+authority and demotes anything that another record supersedes, so retrieval cannot
+out-vote the ledger. Rebuilt by `retrieve.reindex()` on every ingest.
+
+## `access_rule` — who may see which classification
+
+`(company_id, role, level)`, one row per granted level. Seeded from the workbook's
+`Access_Rules` sheet when it has one, otherwise from the defaults for the organiser
+corpus. Canonical viewer roles (`External`/`Staff`/`Manager`) are derived by rank
+when a workbook uses its own vocabulary (`Contributor`/`Lead`/`Executive`).
+
 ## `invite` — a pending teammate invitation
 
 `email`, `role`, `company_id`, `token_hash`, `created_by`, `expires_at` (+7 days),

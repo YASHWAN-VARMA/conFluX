@@ -24,6 +24,18 @@ export default function AnswerCard({ answer }: { answer: Answer }) {
         {!unavailable && answer.confidence != null && (
           <span className="meta">confidence {answer.confidence.toFixed(2)}</span>
         )}
+        {answer.mode && (
+          <span className={`mode-chip ${answer.mode}`} title={
+            answer.mode === "ledger"
+              ? "Answered from the claim ledger — deterministic, no model involved"
+              : answer.mode === "rag"
+                ? "Answered by the model from the records below, every citation checked"
+                : "The model was unavailable, so the most relevant records are shown"
+          }>
+            {answer.mode === "ledger" ? "ledger"
+              : answer.mode === "rag" ? "retrieved · model" : "retrieved"}
+          </span>
+        )}
       </div>
 
       {unavailable ? (

@@ -13,8 +13,9 @@ export default function ProjectsView({
     <div className="view">
       <h2>Projects</h2>
       <p className="lede">
-        Record counts come from the ingested corpus. Access is still decided by the server
-        for every question — a hidden project is simply not in this list.
+        Every project in this workspace, as your role sees it. Open one to read its
+        records, its claims and how the decision changed — access is applied by the
+        server, so a project you may not see is simply not in this list.
       </p>
       {!loaded && <div className="skeleton"><div /><div /></div>}
       {loaded && projects.length === 0 && <p className="empty">No projects were returned.</p>}
@@ -28,7 +29,7 @@ export default function ProjectsView({
             <h4>{p.project_name}</h4>
             <div className="row">
               <button type="button" className="ghost-btn sm" onClick={() => onPick(p)}>
-                Explore
+                Open project →
               </button>
               <button type="button" className="ghost-btn sm" onClick={() => onTimeline(p)}>
                 Timeline

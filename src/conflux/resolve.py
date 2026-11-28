@@ -17,7 +17,9 @@ import sqlite3
 from datetime import datetime
 from typing import Any
 
-from .config import AUTHORITY, ROLE_ALLOWED
+from .config import AUTHORITY
+from .intent import parse
+from .retrieve import allowed_levels
 from .schema import Answer, Citation, Claim, Verdict
 
 REFUSAL = ("I don't have accessible evidence to answer that. The record may sit "
@@ -34,68 +36,29 @@ def _projects(con: sqlite3.Connection) -> dict[str, str]:
 def parse_intent(con: sqlite3.Connection, question: str,
                  default_as_of: str | None,
                  company_id: str = "demo") -> dict[str, Any]:
-    """Rule-based intent.
+    """One parser for the whole system.
 
-    Projects are matched on their spoken name ("Atlas checkout") and on the
-    distinctive first token ("atlas"), longest match first, so "atlas checkout"
-    never loses to "atlas".
+    This used to be a second, independent implementation of project and attribute
+    matching. Two parsers could disagree about which project a sentence named,
+    which is exactly how "beacon not atlas" answered about Atlas. It now defers
+    to `intent.parse`, so there is a single definition of what a question means.
     """
-    q = " ".join(question.lower().split())
-
-    rows = con.execute("SELECT project_id, project_name FROM project "
-                       "WHERE company_id=?", (company_id,)).fetchall()
-    names = [(r["project_name"].lower(), r["project_id"]) for r in rows]
-
-    project_id = None
-    for name, pid in sorted(names, key=lambda x: len(x[0]), reverse=True):
-        if name in q:
-            project_id = pid
-            break
-    if project_id is None:
-        for name, pid in names:
-            if name.split()[0] in q:
-                project_id = pid
-                break
-    if project_id is None:
-        for pid, _ in [(r["project_id"], None) for r in rows]:
-            if pid.lower() in q:
-                project_id = pid
-                break
-
-    attrs = [r["attribute"] for r in con.execute(
-        "SELECT DISTINCT attribute FROM claim WHERE attribute IS NOT NULL "
-        "AND company_id=?", (company_id,))]
-    attribute = next((a for a in sorted(attrs, key=len, reverse=True) if a in q), None)
-
-    as_of = default_as_of
-    if as_of is None:
-        words = q.replace(",", " ").split()
-        for i, token in enumerate(words):
-            for candidate, fmt in ((token, "%Y-%m-%d"),
-                                   (" ".join(words[i:i + 3]), "%d %B %Y"),
-                                   (" ".join(words[i:i + 3]), "%d %b %Y")):
-                try:
-                    as_of = datetime.strptime(candidate, fmt).isoformat()
-                    break
-                except ValueError:
-                    continue
-            if as_of:
-                break
-    if as_of is None:
-        as_of = con.execute("SELECT MAX(ts) AS m FROM record WHERE company_id=?",
-                            (company_id,)).fetchone()["m"]
-
+    parsed = parse(con, question, default_as_of, company_id)
     return {
-        "project_id": project_id,
-        "attribute": attribute,
-        "as_of": as_of,
-        "asks_why": any(k in q for k in ("why", "reason", "changed", "change")),
-        "asks_previous": any(k in q for k in ("previous", "before", "was it", "originally")),
-        "parser": "rule",
+        "project_id": parsed.project_id,
+        "attribute": parsed.attribute,
+        "as_of": parsed.as_of,
+        "kind": parsed.kind,
+        "asks_why": "why" in question.lower(),
+        "asks_previous": any(w in question.lower() for w in
+                             ("before", "previous", "originally", "used to")),
+        "candidates": parsed.extras.get("candidates", []),
+        "excluded": parsed.extras.get("excluded", []),
+        "ambiguous": parsed.extras.get("ambiguous", []),
+        "company_id": company_id,
     }
 
 
-# ─────────────────────────────────────────────────────────── resolution
 def _claim(row: sqlite3.Row) -> Claim:
     return Claim(**{k: row[k] for k in row.keys() if k in Claim.__annotations__})
 
@@ -112,15 +75,24 @@ def resolve(con: sqlite3.Connection, question: str, role: str,
         intent["project_id"] = project_id
     if attribute:
         intent["attribute"] = attribute
-    role = role if role in ROLE_ALLOWED else "Staff"
-    allowed = ROLE_ALLOWED[role]
+    allowed = allowed_levels(con, company_id, role)
     ans = Answer(verdict=Verdict.ABSTAIN, question=question,
                  project_id=intent["project_id"], attribute=intent["attribute"],
                  as_of=intent["as_of"], role=role, intent=intent)
 
     if not intent["project_id"]:
-        ans.text = ("I couldn't identify which project that refers to. Name the "
-                    "project and I'll look it up.")
+        rivals = intent.get("ambiguous") or []
+        excluded = intent.get("excluded") or []
+        if rivals:
+            names = ", ".join(c["project_name"] for c in rivals[:3])
+            ans.text = (f"That could be more than one project: {names}. "
+                        f"Which one did you mean?")
+        elif excluded:
+            names = ", ".join(c["project_name"] for c in excluded[:3])
+            ans.text = (f"You ruled out {names}. Which project did you mean instead?")
+        else:
+            ans.text = ("I couldn't identify which project that refers to. Name the "
+                        "project and I'll look it up.")
         return ans
 
     pid = intent["project_id"]
@@ -187,6 +159,15 @@ def resolve(con: sqlite3.Connection, question: str, role: str,
             if (other.record_id != c.record_id and other.value == c.replaced_value
                     and other.ts <= c.ts):
                 superseded_ids.add(other.record_id)
+
+    # A workbook may state supersession as an edge (`replaces_record_id`) rather
+    # than in prose. Honour it the same way: the replaced record stops being live.
+    edges = {r["record_id"]: r["supersedes"] for r in con.execute(
+        "SELECT record_id, supersedes FROM record WHERE company_id=?", (company_id,))}
+    for c in decision:
+        replaced = edges.get(c.record_id)
+        if replaced:
+            superseded_ids.add(replaced)
     live = [c for c in decision if c.record_id not in superseded_ids]
     head = max(live, key=lambda c: (AUTHORITY.get(c.status, 0), c.ts)) if live else None
     approved = [head] if head else []
@@ -252,10 +233,12 @@ def resolve(con: sqlite3.Connection, question: str, role: str,
                                       _rec(con, ratified[0].record_id)["body"], "rationale"))
 
     # what we deliberately did not use — the card that sells the system
+    kinds = {r["record_id"]: r["kind"] for r in con.execute(
+        "SELECT record_id, kind FROM record WHERE company_id=?", (company_id,))}
     for c in sorted(claims, key=lambda c: -AUTHORITY.get(c.status, 0)):
         if c.status in ("Unapproved", "Chatter", "Draft") and c.value != head.value:
             ans.rejected.append(Citation(
-                c.record_id, "message" if c.record_id.startswith("M") else "document",
+                c.record_id, kinds.get(c.record_id, "document"),
                 c.status, c.value or "", "rejected"))
 
     if previous_value and ans.reason:

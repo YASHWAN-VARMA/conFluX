@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import sqlite3
 from collections import Counter
 from datetime import datetime
@@ -23,10 +24,11 @@ from pathlib import Path
 
 import pandas as pd
 
+from . import schema_map
 from .config import AUTHORITY, CORPUS_XLSX, DB_PATH
 from .schema import Record
 
-SCHEMA_VERSION = "6"
+SCHEMA_VERSION = "7"
 DEMO_COMPANY = "demo"
 
 SCHEMA = """
@@ -42,6 +44,8 @@ DROP TABLE IF EXISTS company;
 DROP TABLE IF EXISTS review;
 DROP TABLE IF EXISTS invite;
 DROP TABLE IF EXISTS reset;
+DROP TABLE IF EXISTS access_rule;
+DROP TABLE IF EXISTS record_fts;
 DROP TABLE IF EXISTS meta;
 
 -- ── tenants ────────────────────────────────────────────────────────────────
@@ -137,6 +141,24 @@ CREATE TABLE person (
     role       TEXT
 );
 
+-- WHO MAY SEE WHICH CLASSIFICATION. Seeded per tenant: from the workbook's
+-- Access_Rules sheet when it has one, otherwise from config defaults.
+CREATE TABLE access_rule (
+    company_id TEXT NOT NULL,
+    role       TEXT NOT NULL,
+    level      TEXT NOT NULL,
+    PRIMARY KEY (company_id, role, level)
+);
+
+-- Full-text index over every record. Kept in its own virtual table so the
+-- record table stays a plain, inspectable table.
+CREATE VIRTUAL TABLE record_fts USING fts5(
+    record_id  UNINDEXED,
+    company_id UNINDEXED,
+    text,
+    tokenize = 'unicode61 remove_diacritics 2'
+);
+
 -- an admin invites a teammate by email; the token is single-use and expires
 CREATE TABLE invite (
     invite_id   TEXT PRIMARY KEY,
@@ -207,50 +229,130 @@ def _clean(value) -> str | None:
     return s or None
 
 
-def load_records(path: Path = CORPUS_XLSX, prefix: str = "") -> list[Record]:
-    """Read every sheet and emit one flat, typed record list.
+def _frames(path: Path) -> tuple[dict[str, pd.DataFrame], dict]:
+    """Read every recognised sheet and rename its columns to our vocabulary."""
+    from . import schema_map
 
-    `prefix` namespaces every identifier so tenants can never collide.
+    xl = pd.ExcelFile(path)
+    frames: dict[str, pd.DataFrame] = {}
+    report: dict[str, dict] = {}
+    for entity in schema_map.SHEET_ALIASES:
+        sheet = schema_map.resolve_sheet(xl.sheet_names, entity)
+        if sheet is None:
+            continue
+        df = pd.read_excel(path, sheet_name=sheet)
+        mapping, unmapped = schema_map.map_columns(list(df.columns), entity)
+        if schema_map.missing_required(entity, mapping):
+            continue
+        renamed = df.rename(columns={v: k for k, v in mapping.items()})
+        frames[entity] = renamed
+        report[entity] = {"sheet": sheet, "columns": mapping,
+                          "unmapped_columns": unmapped, "rows": int(df.shape[0])}
+    return frames, report
+
+
+def _levels_from_rules(path: Path) -> dict[str, list[str]] | None:
+    """Read Access_Rules: role → permitted classification levels."""
+    try:
+        names = pd.ExcelFile(path).sheet_names
+    except Exception:                       # noqa: BLE001
+        return None
+    sheet = next((s for s in names if "access" in s.lower()), None)
+    if not sheet:
+        return None
+    df = pd.read_excel(path, sheet_name=sheet)
+    cols = {str(c).lower(): c for c in df.columns}
+    role_col = next((cols[k] for k in cols if "role" in k), None)
+    level_col = next((cols[k] for k in cols if "level" in k or "permit" in k), None)
+    if not role_col or not level_col:
+        return None
+    out: dict[str, list[str]] = {}
+    for _, r in df.iterrows():
+        role = str(r[role_col]).strip()
+        raw = str(r[level_col])
+        levels = [x.strip() for x in re.split(r"[;,/|]", raw) if x.strip()]
+        levels = [x for x in levels if x.lower() not in ("none", "-", "null", "")]
+        if role and role.lower() != "nan":
+            out[role] = levels
+    return out or None
+
+
+def load_records(path: Path = CORPUS_XLSX, prefix: str = "") -> list[Record]:
+    """Read every recognised sheet and emit one flat, typed record list.
+
+    Sheet and column names come from `schema_map`, so the organiser workbook,
+    its stress-test variant, and a judge's own export all work. `prefix`
+    namespaces every identifier so tenants can never collide.
     """
-    def sheet(name: str) -> pd.DataFrame:
-        return pd.read_excel(path, sheet_name=name)
+    frames, _report = _frames(path)
+    levels = _levels_from_rules(path)
+    known_levels = sorted({lv for lvs in (levels or {}).values() for lv in lvs})
 
     p = (lambda x: f"{prefix}{x}") if prefix else (lambda x: x)
     out: list[Record] = []
 
-    for _, r in sheet("Documents").iterrows():
-        out.append(Record(
-            record_id=p(r.doc_id), kind="document", project_id=p(r.project_id),
-            ts=_iso(r.timestamp), author_id=_clean(r.author_id),
-            visibility=r.visibility, status=r.status,
-            title=_clean(r.title) or "", body=_clean(r.body) or "",
-            supersedes=(p(r.supersedes_doc) if _clean(r.supersedes_doc) else None),
-        ))
+    def col(df: pd.DataFrame, key: str, default: str = ""):
+        return df[key] if key in df.columns else pd.Series([default] * len(df))
 
-    for _, r in sheet("Messages").iterrows():
-        out.append(Record(
-            record_id=p(r.message_id), kind="message", project_id=p(r.project_id),
-            ts=_iso(r.timestamp), author_id=_clean(r.author_id),
-            visibility=r.visibility, status="Chatter",
-            title=_clean(r.channel) or "", body=_clean(r.body) or "",
-        ))
+    if "documents" in frames:
+        df = frames["documents"]
+        for _, r in df.iterrows():
+            sup = _clean(r.get("supersedes"))
+            out.append(Record(
+                record_id=p(_clean(r["record_id"])), kind="document",
+                project_id=p(_clean(r["project_id"])),
+                ts=_iso(r.get("ts")), author_id=_clean(r.get("author_id")),
+                visibility=schema_map.normalise_visibility(
+                    r.get("visibility"), set(known_levels)),
+                status=schema_map.normalise_status(r.get("status"), "Reference"),
+                title=_clean(r.get("title")) or "",
+                body=_clean(r.get("body")) or "",
+                supersedes=(p(sup) if sup else None),
+            ))
 
-    for _, r in sheet("Tasks").iterrows():
-        out.append(Record(
-            record_id=p(r.task_id), kind="task", project_id=p(r.project_id),
-            ts=_iso(r.due_date), author_id=_clean(r.owner_id),
-            visibility=r.visibility, status="Task",
-            title=_clean(r.title) or "", body=_clean(r.title) or "",
-            source_doc=(p(r.source_doc) if _clean(r.source_doc) else None),
-        ))
+    if "messages" in frames:
+        df = frames["messages"]
+        for _, r in df.iterrows():
+            out.append(Record(
+                record_id=p(_clean(r["record_id"])), kind="message",
+                project_id=p(_clean(r["project_id"])),
+                ts=_iso(r.get("ts")), author_id=_clean(r.get("author_id")),
+                visibility=schema_map.normalise_visibility(
+                    r.get("visibility"), set(known_levels)),
+                status="Chatter",
+                title=_clean(r.get("channel")) or "message",
+                body=_clean(r.get("body")) or "",
+            ))
 
-    for _, r in sheet("Meetings").iterrows():
-        out.append(Record(
-            record_id=p(r.meeting_id), kind="meeting", project_id=p(r.project_id),
-            ts=_iso(r.timestamp), author_id=_clean(r.chair_id),
-            visibility=r.visibility, status="Ratified",
-            title="meeting excerpt", body=_clean(r.transcript_excerpt) or "",
-        ))
+    if "tasks" in frames:
+        df = frames["tasks"]
+        for _, r in df.iterrows():
+            src = _clean(r.get("source_doc"))
+            out.append(Record(
+                record_id=p(_clean(r["record_id"])), kind="task",
+                project_id=p(_clean(r["project_id"])),
+                ts=_iso(r.get("ts")), author_id=_clean(r.get("author_id")),
+                visibility=schema_map.normalise_visibility(
+                    r.get("visibility"), set(known_levels)),
+                status="Task",
+                title=_clean(r.get("title")) or "",
+                body=_clean(r.get("title")) or "",
+                source_doc=(p(src) if src else None),
+            ))
+
+    if "meetings" in frames:
+        df = frames["meetings"]
+        for _, r in df.iterrows():
+            out.append(Record(
+                record_id=p(_clean(r["record_id"])), kind="meeting",
+                project_id=p(_clean(r["project_id"])),
+                ts=_iso(r.get("ts")), author_id=_clean(r.get("author_id")),
+                visibility=schema_map.normalise_visibility(
+                    r.get("visibility"), set(known_levels)),
+                status="Ratified",
+                title=_clean(r.get("title")) or "meeting excerpt",
+                body=_clean(r.get("body")) or "",
+            ))
 
     return out
 
@@ -263,6 +365,48 @@ def _sheet_or_none(path: Path, name: str) -> pd.DataFrame | None:
 
 
 REQUIRED_SHEETS = ("People", "Projects", "Documents", "Messages", "Tasks", "Meetings")
+
+
+DEFAULT_ACCESS = {
+    "External": (),
+    "Staff": ("Internal",),
+    "Manager": ("Internal", "Restricted"),
+}
+
+
+def seed_access_rules(con: sqlite3.Connection, company_id: str,
+                      rules: dict[str, list[str]] | None = None) -> int:
+    """Write the role → permitted-levels matrix for one tenant.
+
+    From the workbook's Access_Rules sheet when it has one, otherwise the
+    defaults for the organiser corpus. Returns the number of rows written.
+    """
+    rules = dict(rules or DEFAULT_ACCESS)
+
+    # A workbook may use its own role vocabulary (External/Contributor/Lead/
+    # Executive). Our app roles are admin/manager/staff/external, so derive a
+    # mapping for any canonical viewer role the workbook did not define, by
+    # rank: most permissive → Manager, a plain internal role → Staff, the least
+    # permissive → External. The workbook's own names are left untouched.
+    ordered = sorted(rules.items(), key=lambda kv: len(kv[1]))
+    if ordered:
+        least = ordered[0][1]
+        most = ordered[-1][1]
+        middle = next(
+            (lv for _r, lv in ordered
+             if "Internal" in lv and "Restricted" not in lv and "Confidential" not in lv),
+            ordered[len(ordered) // 2][1])
+        for canonical, levels in (("External", least), ("Staff", middle),
+                                  ("Manager", most)):
+            rules.setdefault(canonical, levels)
+
+    con.execute("DELETE FROM access_rule WHERE company_id=?", (company_id,))
+    rows = [(company_id, role, level)
+            for role, levels in rules.items() for level in levels]
+    con.executemany(
+        "INSERT OR IGNORE INTO access_rule (company_id, role, level) VALUES (?,?,?)", rows)
+    con.commit()
+    return len(rows)
 
 
 def insert_tenant_data(con: sqlite3.Connection, xlsx: Path, company_id: str,
@@ -289,25 +433,38 @@ def insert_tenant_data(con: sqlite3.Connection, xlsx: Path, company_id: str,
           AUTHORITY.get(r.status, 0)) for r in records],
     )
 
-    projects_df = _sheet_or_none(xlsx, "Projects")
-    if projects_df is not None:
+    frames, mapping_report = _frames(xlsx)
+
+    if "projects" in frames:
+        df = frames["projects"]
         con.executemany(
             "INSERT INTO project (project_id, company_id, project_name) VALUES (?,?,?)",
-            [(f"{prefix}{r.project_id}", company_id, r.project)
-             for _, r in projects_df.iterrows()])
+            [(f"{prefix}{_clean(r['project_id'])}", company_id,
+              _clean(r["project_name"])[:120])
+             for _, r in df.iterrows()])
 
-    people_df = _sheet_or_none(xlsx, "People")
-    if people_df is not None:
+    if "people" in frames:
+        df = frames["people"]
         con.executemany(
             "INSERT INTO person (person_id, company_id, name, team, role) VALUES (?,?,?,?,?)",
-            [(f"{prefix}{r.person_id}", company_id, r["name"], r.team, r.role)
-             for _, r in people_df.iterrows()])
+            [(f"{prefix}{_clean(r['person_id'])}", company_id, _clean(r["name"]),
+              _clean(r.get("team")) or "", _clean(r.get("role")) or "")
+             for _, r in df.iterrows()])
 
     con.commit()
+    from .retrieve import reindex
+    reindex(con, company_id)
+
+    rules = _levels_from_rules(xlsx)
+    seed_access_rules(con, company_id, rules)
+    con.commit()
+
     return {
+        "mapping": mapping_report,
+        "access_rules": rules or DEFAULT_ACCESS,
         "records": len(records),
         "projects": len({r.project_id for r in records}),
-        "people": len(people_df) if people_df is not None else 0,
+        "people": len(frames["people"]) if "people" in frames else 0,
         "restricted_records": sum(1 for r in records if r.visibility == "Restricted"),
     }
 
@@ -332,6 +489,7 @@ def build_db(path: Path = DB_PATH, xlsx: Path = CORPUS_XLSX,
     from .extract import extract_all, persist
     claims, coverage = extract_all(load_records(xlsx, prefix=prefix))
     persist(con, claims, company_id=company_id)
+    seed_access_rules(con, company_id)
     meta = {
         "built_at": now,
         "source": xlsx.name,
