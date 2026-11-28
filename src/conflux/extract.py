@@ -45,16 +45,16 @@ PATTERNS: list[tuple[str, re.Pattern]] = [
 VARIANT_PATTERNS: list[tuple[str, re.Pattern]] = [
     ("baseline_approval", re.compile(
         r"Baseline approval:\s*(?P<attr>[a-z][a-z0-9 _/-]{2,40}?)\s+set to\s+"
-        r"(?P<value>[^.;]+?)\s+for initial rollout", re.I)),
+        r"(?P<value>(?:[^.;]|\.(?=\d))+?)\s+for initial rollout", re.I)),
     ("amended_decision", re.compile(
-        r"Amended decision:\s*(?P<attr>[a-z][a-z0-9 _/-]{2,40}?)\s+updated to\s+"
-        r"(?P<value>[^,;.]+?),\s*superseding\s+(?P<old>[^;.]+?);\s*"
+        r"(?:Amended decision|Final revision):\s*(?P<attr>[a-z][a-z0-9 _/-]{2,40}?)\s+updated to\s+"
+        r"(?P<value>(?:[^,;.]|\.(?=\d))+?),\s*superseding\s+(?P<old>(?:[^;.]|\.(?=\d))+?);\s*"
         r"rationale:\s*(?P<reason>.+?)\.?$", re.I)),
     ("draft_proposal", re.compile(
         r"Draft proposal for\s+[^:]+:\s*(?P<attr>[a-z][a-z0-9 _/-]{2,40}?)\s*=\s*"
-        r"(?P<value>[^.;]+?)\.", re.I)),
+        r"(?P<value>(?:[^.;]|\.(?=\d))+?)\.(?!\d)", re.I)),
     ("historical_baseline", re.compile(
-        r"Historical baseline used\s+(?P<value>[^;.]+?)\s*;", re.I)),
+        r"Historical baseline used\s+(?P<value>(?:[^;.]|\.(?=\d))+?)\s*;", re.I)),
     ("rejected_option", re.compile(
         r"Option of\s+(?P<value>.+?)\s+was floated in review but explicitly rejected",
         re.I)),
