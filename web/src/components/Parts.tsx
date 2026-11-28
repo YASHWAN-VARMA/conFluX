@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { Answer, Citation } from "../types";
+import type { Answer, Citation, RelatedHit } from "../types";
 import { shortId } from "../types";
 import { approvedCitations, lens, PARTS, VERDICT, withheldCount } from "../lib";
 import { Card, Chip, H, Ic, short, type Tone } from "./ui";
@@ -10,6 +10,7 @@ export interface DeckData {
   asOf: string;
   status: "loading" | "done" | "error";
   answer?: Answer;
+  related?: RelatedHit[];
   error?: string;
 }
 
@@ -236,8 +237,10 @@ function RecordCard({ c, rejected, toast }: { c: Citation; rejected?: boolean; t
   );
 }
 
-export function Docs({ a, toast }: { a: Answer; toast: Toast }) {
+export function Docs({ a, related, toast }: { a: Answer; related?: RelatedHit[]; toast: Toast }) {
   const wh = withheldCount(a);
+  const cited = new Set([...a.citations, ...a.rejected].map((c) => c.record_id));
+  const more = (related ?? []).filter((h) => !cited.has(h.record_id));
   return (
     <div className="enter max-w-5xl mx-auto">
       <H sub="The records behind this answer, with their status and the quote that was used.">Documents and assets</H>
@@ -262,6 +265,28 @@ export function Docs({ a, toast }: { a: Answer; toast: Toast }) {
           </Card>
         )}
       </div>
+      {more.length > 0 && (
+        <>
+          <h3 className="font-medium mt-8 mb-1">Related records</h3>
+          <p className="text-sm text-white/50 mb-4 max-w-2xl">
+            Found by text search across what this role may read. Context only: the answer above comes from the approved record, not from these.
+          </p>
+          <div className="grid sm:grid-cols-2 gap-4">
+            {more.map((h) => (
+              <Card key={h.record_id} className="flex flex-col gap-2">
+                <div className="font-medium leading-snug break-words">{h.title || shortId(h.record_id)}</div>
+                <div className="text-sm text-white/60 break-words">{h.snippet}</div>
+                <div className="flex flex-wrap gap-1.5 mt-auto pt-1">
+                  <Chip tone={statusTone(h.status)}>{h.status}</Chip>
+                  <Chip>{h.kind}</Chip>
+                  <Chip tone="sky">{shortId(h.record_id)}</Chip>
+                  <Chip>match {Math.round(h.score * 100)}%</Chip>
+                </div>
+              </Card>
+            ))}
+          </div>
+        </>
+      )}
     </div>
   );
 }
