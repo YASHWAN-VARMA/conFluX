@@ -155,6 +155,30 @@ appear in the record text — a claim the source does not support is rejected `4
 > it. `claims_by_model` in an ingestion report is therefore always `0` by
 > construction.
 
+### `GET /search`
+Retrieval on its own — related records for a question, no answer, no model call.
+Access and as-of are applied inside the query, so nothing above the caller's
+clearance is ever returned.
+
+| Param | |
+|---|---|
+| `q` | 2–300 chars |
+| `role` | default `Staff`; a signed-in caller's session role wins |
+| `as_of` | ISO timestamp; only records at or before it |
+| `project_id` | optional, and must belong to the caller's workspace |
+| `k` | 1–20, default 8 |
+
+```json
+{"query": "release window atlas", "role": "Staff", "count": 4,
+ "hits": [{"record_id": "D003", "kind": "document", "status": "Approved",
+           "visibility": "Internal", "ts": "2026-08-08T00:00:00",
+           "title": "Decision record v2", "body": "...", "snippet": "...",
+           "project_name": "Atlas checkout", "superseded_by": null}]}
+```
+
+The score is deliberately not exposed: ranking is an implementation detail, the
+snippet is the product. `POST /ask` remains the only route that answers.
+
 ## Retrieval and generation
 
 `POST /ask` now has two engines, and the response says which one ran:
