@@ -2,10 +2,15 @@
 
 **PS-01 · The Missing Context · INNOVEDAM 2026**
 
-A question like *"what is the current approved release window for Atlas checkout, and why did it change?"*
-has a correct answer in the record — and three wrong ones that are easier to find. The approved
-decision, the value it replaced, and an alternative that was explicitly rejected all share the same
-vocabulary. Similarity search cannot tell them apart.
+### [▶ Open the live demo](https://amuser-eggbeater-evident.ngrok-free.dev)
+
+`https://amuser-eggbeater-evident.ngrok-free.dev` — no signup, read-only, runs on the
+organiser's dataset. The first visit shows an ngrok interstitial once; click **Visit Site**.
+
+> A question like *"what is the current approved release window for Atlas checkout, and
+> why did it change?"* has a correct answer in the record — and three wrong ones that are
+> easier to find. The approved decision, the value it replaced, and an alternative that was
+> explicitly rejected all share the same vocabulary. Similarity search cannot tell them apart.
 
 This system answers from a **claim ledger** instead of from retrieved text. Retrieval finds evidence;
 authority and time decide the answer; a model only writes the sentence.

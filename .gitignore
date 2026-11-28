@@ -14,3 +14,4 @@ web/dist/
 
 # runtime: uploaded workbooks
 data/uploads/
+data/llm_spend.json
