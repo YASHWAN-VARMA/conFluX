@@ -17,7 +17,7 @@ export default function DraftGuard({ asOf, preview }: { asOf: string; preview: R
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<{ answer: Answer; asOf: string; text: string } | null>(null);
   const answer = result?.asOf === asOf && result.text === text ? result.answer : null;
-  const evaluated = answer?.check?.result === "agrees" || answer?.check?.result === "contradicts";
+  const evaluated = ["agrees", "contradicts", "ambiguous"].includes(answer?.check?.result ?? "");
 
   const run = async () => {
     if (text.trim().length < 4) return;
