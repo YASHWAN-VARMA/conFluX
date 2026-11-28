@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 
 interface Dot { a: number; hx: number; hy: number; x: number; y: number; vx: number; vy: number; r: number; o: number }
 
+const REACH = 64;      // how close the cursor must come before dots respond
 
 /**
  * The search icon with a small ring of dots around it. The ring is still until
@@ -13,16 +14,7 @@ export default function AnimatedSearchIcon({
   size = 22, dots: showDots = true, collapsed = false,
 }: { size?: number; dots?: boolean; collapsed?: boolean }) {
   const R = size * 0.98 + 7;
-  const big = size > 32;
-  const REACH = big ? 120 : 64;   // how close the cursor must come before dots respond
-  // the big home icon gets several rings that spread across the screen
-  const RINGS: [number, number][] = [];
-  if (big) {
-    // tightly packed: a ring every 20px, a dot every ~10px, out past the screen edge
-    for (let r = R; r <= 720; r += 20) RINGS.push([r, Math.round((2 * Math.PI * r) / 10)]);
-  } else RINGS.push([R, 30]);
-  const RMAX = RINGS[RINGS.length - 1][0] + 6;
-  const BOX = Math.ceil((RMAX + REACH) * 2);   // canvas side, px; the ring sits in the middle
+  const BOX = Math.ceil((R + REACH) * 2);   // canvas side, px; the ring sits in the middle
   const collapsedRef = useRef(collapsed);
   const wakeRef = useRef<() => void>(() => {});
   const wrap = useRef<HTMLSpanElement>(null);
@@ -39,20 +31,14 @@ export default function AnimatedSearchIcon({
     canvas.height = BOX * d;
     ctx.setTransform(d, 0, 0, d, 0, 0);
 
-    const dots: Dot[] = RINGS.flatMap(([rad, n], ri) =>
-      Array.from({ length: n }, (_, i) => {
-        const a = (i / n) * Math.PI * 2 + ri * 0.37;
-        const j = ((i * 7 + ri * 3) % 5) * 1.6;
-        const hx = BOX / 2 + Math.cos(a) * (rad + j);
-        const hy = BOX / 2 + Math.sin(a) * (rad + j);
-        const fade = big ? Math.max(0.35, 1 - ri * 0.02) : 1;
-        return {
-          a, hx, hy, x: hx, y: hy, vx: 0, vy: 0,
-          r: big ? 0.7 + (i % 4) * 0.2 : 0.8 + (i % 4) * 0.22,
-          o: (0.45 + (i % 5) * 0.11) * fade,
-        };
-      }),
-    );
+    const N = size > 32 ? 44 : 30;
+    const dots: Dot[] = Array.from({ length: N }, (_, i) => {
+      const a = (i / N) * Math.PI * 2;
+      const j = (i % 3) * 1.2;
+      const hx = BOX / 2 + Math.cos(a) * (R + j);
+      const hy = BOX / 2 + Math.sin(a) * (R + j);
+      return { a, hx, hy, x: hx, y: hy, vx: 0, vy: 0, r: 0.8 + (i % 4) * 0.22, o: 0.45 + (i % 5) * 0.11 };
+    });
 
     const mouse = { x: -9999, y: -9999 };
     let fade = 1;
@@ -122,7 +108,7 @@ export default function AnimatedSearchIcon({
       cancelAnimationFrame(raf);
       window.removeEventListener("mousemove", onMove);
     };
-  }, [size, R, BOX]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [size, R, BOX]);
 
   useEffect(() => {
     collapsedRef.current = collapsed;
