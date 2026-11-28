@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { ApiError, ask, getHealth, getProjects, getSuggestions, logout } from "./api";
 import AnimatedSearchIcon from "./components/AnimatedSearchIcon";
 import BenchmarkView from "./components/BenchmarkView";
@@ -139,15 +139,11 @@ export default function AppShell({
     if (view === "home" && !signedIn) setView("search");
   }, [view, signedIn]);
 
-  // a signed-in person lands on Home, where their workspace is one click away
-  const routed = useRef(false);
-  useEffect(() => {
-    if (routed.current) return;
-    if (initialQuery.get("q") || initialQuery.get("view")) { routed.current = true; return; }
-    // `me` can arrive after the first render (signing in happens on another
-    // page), so wait for it instead of giving up on the first pass
-    if (signedIn) { setView("home"); routed.current = true; }
-  }, [signedIn, initialQuery]);
+  // First screen after entering (live demo or signed in): only the search icon
+  // and its dots. Clicking it opens the full workspace. Deep links skip it.
+  const [entered, setEntered] = useState(
+    Boolean(initialQuery.get("q") || initialQuery.get("view")),
+  );
 
   const submit = () => {
     if (question.trim().length >= 4) void run(question, effectiveAsOf);
@@ -183,6 +179,8 @@ export default function AppShell({
 
   const openWorkspace = () => setView("workspace");
 
+  if (!entered) return <HomeView onOpen={() => setEntered(true)} />;
+
   return (
     <div className="shell">
       <header className="topbar">
@@ -216,15 +214,8 @@ export default function AppShell({
       </header>
 
       <nav className="rail" aria-label="Workspace">
-        {signedIn && (
-          <>
-            <button type="button" className={view === "home" ? "on" : ""}
-                    onClick={() => setView("home")}>
-              Home
-            </button>
-            <div className="rule" />
-          </>
-        )}
+        <button type="button" onClick={() => setEntered(false)}>Home</button>
+        <div className="rule" />
         {ITEMS.map(([v, label]) => (
           <button
             key={v} type="button"
@@ -243,7 +234,6 @@ export default function AppShell({
       </nav>
 
       <main className="main">
-        {view === "home" && me && <HomeView onOpen={() => setView("search")} />}
 
         {view === "search" && (
           <>
@@ -369,7 +359,6 @@ function HomeView({ onOpen }: { onOpen: () => void }) {
       <button type="button" className="home-orb" onClick={go} aria-label="Open search">
         <AnimatedSearchIcon size={56} collapsed={collapsed} />
       </button>
-      <p className={`home-hint ${collapsed ? "gone" : ""}`}>Search the record</p>
     </div>
   );
 }
