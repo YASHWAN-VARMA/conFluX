@@ -16,9 +16,11 @@ export default function AnimatedSearchIcon({
   const big = size > 32;
   const REACH = big ? 120 : 64;   // how close the cursor must come before dots respond
   // the big home icon gets several rings that spread across the screen
-  const RINGS: [number, number][] = big
-    ? [[R, 46], [R + 78, 70], [R + 165, 96], [R + 260, 124], [R + 360, 150]]
-    : [[R, 30]];
+  const RINGS: [number, number][] = [];
+  if (big) {
+    // tightly packed: a ring every 20px, a dot every ~10px, out past the screen edge
+    for (let r = R; r <= 720; r += 20) RINGS.push([r, Math.round((2 * Math.PI * r) / 10)]);
+  } else RINGS.push([R, 30]);
   const RMAX = RINGS[RINGS.length - 1][0] + 6;
   const BOX = Math.ceil((RMAX + REACH) * 2);   // canvas side, px; the ring sits in the middle
   const collapsedRef = useRef(collapsed);
@@ -43,10 +45,10 @@ export default function AnimatedSearchIcon({
         const j = ((i * 7 + ri * 3) % 5) * 1.6;
         const hx = BOX / 2 + Math.cos(a) * (rad + j);
         const hy = BOX / 2 + Math.sin(a) * (rad + j);
-        const fade = 1 - ri * 0.13;
+        const fade = big ? Math.max(0.35, 1 - ri * 0.02) : 1;
         return {
           a, hx, hy, x: hx, y: hy, vx: 0, vy: 0,
-          r: (0.8 + (i % 4) * 0.22) * (1 + ri * 0.12),
+          r: big ? 0.7 + (i % 4) * 0.2 : 0.8 + (i % 4) * 0.22,
           o: (0.45 + (i % 5) * 0.11) * fade,
         };
       }),
