@@ -6,7 +6,7 @@ ROLE ?= Staff
 ASOF ?= 2026-08-12
 
 .DEFAULT_GOAL := help
-.PHONY: help setup ingest ask bench test serve check clean report ui dev
+.PHONY: help setup ingest ask bench test serve check clean report ui dev public
 
 help:            ## show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) \
@@ -48,6 +48,9 @@ ui:              ## build the React interface into web/dist
 
 dev:             ## interface dev server with hot reload (:5173) — needs `make serve` too
 	cd web && npm run dev
+
+public:          ## serve on a permanent public URL (needs `ngrok config add-authtoken` once)
+	./scripts/public.sh
 
 serve: ui        ## HTTP API + interface on :8000
 	$(PY) -m conflux serve

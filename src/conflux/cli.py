@@ -74,6 +74,20 @@ def log_query(con: sqlite3.Connection, ans: Answer,
 
 # ────────────────────────────────────────────────────────── commands
 def cmd_ingest(args: argparse.Namespace) -> int:
+    # build_db drops every table. If real accounts exist, that is destructive.
+    if DB_PATH.exists():
+        try:
+            con = connect()
+            users = con.execute("SELECT count(*) FROM app_user").fetchone()[0]
+            uploads = con.execute("SELECT count(*) FROM upload").fetchone()[0]
+        except SystemExit:
+            users = uploads = 0
+        if (users or uploads) and not getattr(args, "force", False):
+            print(f"  refusing to rebuild: this database has {users} account(s) and "
+                  f"{uploads} upload(s).\n"
+                  f"  build_db drops every table, including accounts.\n"
+                  f"  Re-run with --force to wipe anyway.")
+            return 1
     meta = build_db()
     print("index built")
     for k, v in meta.items():
@@ -171,7 +185,10 @@ def main(argv: list[str] | None = None) -> int:
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
 
-    sub.add_parser("ingest", help="build the index from the workbook").set_defaults(fn=cmd_ingest)
+    ing = sub.add_parser("ingest", help="build the index from the workbook (destructive)")
+    ing.add_argument("--force", action="store_true",
+                     help="wipe the database even if accounts/uploads exist")
+    ing.set_defaults(fn=cmd_ingest)
 
     a = sub.add_parser("ask", help="ask one question")
     a.add_argument("question")

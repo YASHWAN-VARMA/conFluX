@@ -169,6 +169,18 @@ comes to you at the moment you are about to get it wrong.
 Every view is a deep link, so a demo can be scripted:
 `/ui/?q=<question>&role=Manager&as_of=2026-08-24`
 
+## Make it public
+
+```bash
+ngrok config add-authtoken <TOKEN>   # once — free account, no card, no domain
+make public
+```
+
+That prints a permanent `https://<name>.ngrok-free.app` URL. It survives restarts.
+A serverless host (Vercel, Netlify) cannot run this app: SQLite needs a disk, and
+serverless filesystems are read-only and ephemeral — every upload would vanish.
+See [docs/WORKFLOW.md](docs/WORKFLOW.md) for the caveats.
+
 ## Run it
 
 ```bash

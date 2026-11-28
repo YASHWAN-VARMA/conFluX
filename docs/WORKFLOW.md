@@ -61,6 +61,31 @@ handoff checklist from `docs/TEAM_ASSIGNMENTS.md`.
 5. **The model never decides the answer.** See `AGENTS.md`.
 6. Do not force-push or rewrite history.
 
+## Making it public
+
+The app is a stateful FastAPI + SQLite service, so it needs a real process and a
+real disk. Vercel and other serverless hosts cannot run it: the filesystem is
+read-only and ephemeral, which would erase every upload and account on each cold
+start (Vercel's own documentation states this).
+
+We use a tunnel instead, with a **permanent URL and no domain purchase**:
+
+```bash
+ngrok config add-authtoken <TOKEN>     # once, from dashboard.ngrok.com
+make public                            # prints the permanent URL
+```
+
+The free ngrok plan assigns one dev domain (`<name>.ngrok-free.app`) that does
+**not** change when the tunnel restarts. Two caveats to know before demoing:
+
+1. Browser visits to a free ngrok domain show a one-time "Visit Site" interstitial.
+   API calls are unaffected.
+2. The laptop must stay awake and online for the URL to answer. `caffeinate -s`
+   prevents sleep while plugged in.
+
+If the laptop must be closed, a named Cloudflare tunnel on a domain you own is
+the alternative — it has no interstitial, but needs a domain on Cloudflare.
+
 ## Submission checklist (Senior 3)
 
 - [ ] `git clone` from scratch → `make setup && make ingest && make test` passes
