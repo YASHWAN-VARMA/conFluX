@@ -97,6 +97,13 @@ class Answer:
         d["verdict"] = str(self.verdict)
         return d
 
+    def public_dict(self) -> dict[str, Any]:
+        """What a client may see. `withheld` (hidden-record counts and visibility
+        classes) is audit data: it stays in the server log, never in a response."""
+        d = self.to_dict()
+        d.pop("withheld", None)
+        return d
+
     @property
     def evidence_ids(self) -> list[str]:
         return sorted({c.record_id for c in self.citations})
