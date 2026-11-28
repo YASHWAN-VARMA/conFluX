@@ -1,3 +1,4 @@
+import { asOfLabel } from "../lib/format";
 import { useEffect, useState } from "react";
 import { ApiError, getTimeline } from "../api";
 import type { Project, TimelineResponse } from "../types";
@@ -43,7 +44,7 @@ export default function TimelineView({
     <div className="view">
       <h2>Timeline</h2>
       <p className="lede">
-        How a decision changed over time, as of {asOf}. Every point is a record.
+        How a decision changed over time, as of {asOfLabel(asOf)}. Every point is a record.
       </p>
       <label className="field">
         <span>Project</span>
