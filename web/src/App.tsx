@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ask, getHealth, getMe, logout, uploadWorkbook } from "./api";
+import { ask, getHealth, getMe, logout, searchRecords, uploadWorkbook } from "./api";
 import AuthDialog from "./components/AuthDialog";
 import Landing, { type SearchRequest } from "./components/Landing";
 import { DeckCard, Docs, Insights, Overview, Plan, Workflow, type DeckData } from "./components/Parts";
@@ -52,8 +52,13 @@ export default function App() {
     patchDeck(id, { status: "loading", error: undefined });
     try {
       // a signed-in session fixes the viewer role on the server; the role sent here only matters in the demo workspace
-      const answer = await ask(q, toBackendRole(role), asOf);
-      patchDeck(id, { status: "done", answer });
+      const backendRole = toBackendRole(role);
+      // the ledger answers; retrieval adds related context and must never block the answer
+      const [answer, rel] = await Promise.all([
+        ask(q, backendRole, asOf),
+        searchRecords(q, backendRole, asOf).catch(() => ({ hits: [] })),
+      ]);
+      patchDeck(id, { status: "done", answer, related: rel.hits });
     } catch (e) {
       patchDeck(id, { status: "error", error: e instanceof Error ? e.message : "The API did not answer." });
     }
@@ -192,7 +197,7 @@ export default function App() {
         {deck && a ? (
           [
             <Overview key="ov" d={deck.d} a={a} />,
-            <Docs key="docs" a={a} toast={toast} />,
+            <Docs key="docs" a={a} related={deck.d.related} toast={toast} />,
             <Workflow key="wf" d={deck.d} a={a} />,
             <Insights key="ins" a={a} />,
             <Plan key="plan" d={deck.d} a={a} toast={toast} />,
