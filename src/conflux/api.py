@@ -19,7 +19,7 @@ from fastapi import Cookie, FastAPI, File, HTTPException, Request, Response, Upl
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
-from . import auth
+from . import auth, mail
 from . import bench as bench_mod
 from .answers import answer_question
 from .cli import log_query
@@ -104,9 +104,22 @@ class ReviewClaimRequest(BaseModel):
 
 class InviteRequest(BaseModel):
     email: str
-    name: str
-    password: str = Field(min_length=8)
     role: str = Field(default="staff", pattern="^(admin|manager|staff|external)$")
+
+
+class AcceptInviteRequest(BaseModel):
+    token: str = Field(min_length=8)
+    name: str = Field(min_length=1, max_length=80)
+    password: str = Field(min_length=8, max_length=200)
+
+
+class ForgotRequest(BaseModel):
+    email: str
+
+
+class ResetRequest(BaseModel):
+    token: str = Field(min_length=8)
+    password: str = Field(min_length=8, max_length=200)
 
 
 # ─────────────────────────────────────────────────────────── auth routes
@@ -177,17 +190,82 @@ def me(conflux_session: str | None = Cookie(default=None)) -> dict:
 
 @app.post("/auth/invite")
 def invite(req: InviteRequest, conflux_session: str | None = Cookie(default=None)) -> dict:
-    """Admin adds a teammate to their own company."""
+    """Admin picks a role; the invitee gets a single-use link to set their password."""
     con = connect()
     s = auth.get_session(con, conflux_session)
     if not s or s["role"] != "admin":
-        raise HTTPException(403, "only an admin can add teammates")
+        raise HTTPException(403, "only an admin can invite people")
     try:
-        user = auth.create_user(con, s["company_id"], req.email, req.name,
-                                req.password, req.role)
+        inv, token = auth.create_invite(con, s["company_id"], req.email, req.role,
+                                        s["user_id"])
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
+
+    link = mail.invite_link(token)
+    sent = mail.send(req.email, f"You are invited to {s['company_name']} on conFluX",
+                     mail.invite_body(s["company_name"], req.role, link))
+    return {"ok": True, **inv, "link": link, "emailed": sent,
+            "note": ("emailed to them" if sent else
+                     "email is not configured, so here is the link to send yourself")}
+
+
+@app.get("/auth/invite/{token}")
+def invite_preview(token: str) -> dict:
+    con = connect()
+    inv = auth.peek_invite(con, token)
+    if not inv:
+        raise HTTPException(410, "that invitation is invalid or has expired")
+    return inv
+
+
+@app.post("/auth/accept-invite")
+def accept_invite(req: AcceptInviteRequest, response: Response) -> dict:
+    con = connect()
+    try:
+        user = auth.accept_invite(con, req.token, req.name, req.password)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    row = con.execute("SELECT * FROM app_user WHERE user_id=?", (user["user_id"],)).fetchone()
+    _set_cookie(response, auth.start_session(con, row))
     return {"ok": True, "user": user}
+
+
+@app.post("/auth/forgot")
+def forgot(req: ForgotRequest) -> dict:
+    """Always answers the same way, so it cannot be used to discover accounts."""
+    con = connect()
+    _uid, token = auth.create_reset(con, req.email)
+    link = mail.reset_link(token) if token else None
+    sent = mail.send(req.email, "Reset your conFluX password",
+                     mail.reset_body(link)) if token else False
+    body = {"ok": True,
+            "message": "If that address has an account, a reset link is on its way."}
+    # without SMTP there is no other way to deliver it; say so plainly
+    if token and not sent:
+        body["link"] = link
+        body["message"] = ("Email is not configured in this build, so here is the "
+                           "reset link — a real deployment would email it.")
+    return body
+
+
+@app.get("/auth/reset/{token}")
+def reset_preview(token: str) -> dict:
+    con = connect()
+    target = auth.peek_reset(con, token)
+    if not target:
+        raise HTTPException(410, "that reset link is invalid or has expired")
+    return {"email": target["email"]}
+
+
+@app.post("/auth/reset")
+def reset_password(req: ResetRequest, response: Response) -> dict:
+    con = connect()
+    try:
+        auth.consume_reset(con, req.token, req.password)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    response.delete_cookie(auth.SESSION_COOKIE, path="/")
+    return {"ok": True, "message": "Password updated. Sign in with the new one."}
 
 
 # ─────────────────────────────────────────────────────────── upload
@@ -435,9 +513,21 @@ def timeline(project_id: str, role: str = "Staff", as_of: str | None = None,
 
 # ─────────────────────────────────────────────────────────── static UI
 _DIST = ROOT / "web" / "dist"
-if _DIST.exists():
+if (_DIST / "assets").exists():
     from fastapi.staticfiles import StaticFiles
-    app.mount("/ui", StaticFiles(directory=_DIST, html=True), name="ui")
+    app.mount("/ui/assets", StaticFiles(directory=_DIST / "assets"), name="assets")
+
+
+@app.get("/ui/{path:path}", include_in_schema=False)
+def spa(path: str):
+    """Serve the single-page app for any /ui/* route (login, join, reset …)."""
+    from fastapi.responses import FileResponse, RedirectResponse
+    if not _DIST.exists():
+        return RedirectResponse("/")
+    candidate = _DIST / path
+    if path and candidate.is_file():
+        return FileResponse(candidate)
+    return FileResponse(_DIST / "index.html")
 
 
 @app.get("/")

@@ -2,7 +2,7 @@ import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 
 export default defineConfig({
-  base: "./",   // so the bundle also works mounted under /ui
+  base: "/ui/",   // the app is served by the API at /ui
   plugins: [react()],
   server: {
     port: 5173,

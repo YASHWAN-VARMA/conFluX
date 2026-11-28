@@ -67,6 +67,17 @@ Index: `(project_id, visibility, ts)`.
 
 Index: `(project_id, attribute, status, ts)`.
 
+## `invite` — a pending teammate invitation
+
+`email`, `role`, `company_id`, `token_hash`, `created_by`, `expires_at` (+7 days),
+`accepted_at`. The raw token is never stored; accepting sets `accepted_at` and is
+one-shot. A row with `expires_at` in the past resolves to nothing.
+
+## `reset` — a pending password reset
+
+`token_hash` (PK), `user_id`, `expires_at` (+60 minutes), `used_at`. Consuming it
+rewrites the password hash **and** deletes every session for that user.
+
 ## `review` — records stored but not yet understood
 
 | Column | Notes |

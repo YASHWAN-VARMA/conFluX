@@ -188,3 +188,110 @@ def ensure_demo_company(con: sqlite3.Connection) -> None:
         (DEMO_COMPANY_ID, "Atlas (demo workspace)", "demo",
          datetime.now().replace(microsecond=0).isoformat()))
     con.commit()
+
+
+# ─────────────────────────────────────────────────────────── invites
+INVITE_DAYS = 7
+RESET_MINUTES = 60
+
+
+def create_invite(con: sqlite3.Connection, company_id: str, email: str,
+                  role: str, created_by: str | None) -> tuple[dict, str]:
+    """Returns (invite, raw token). The token is never stored, only its hash."""
+    email = email.strip().lower()
+    if role not in VIEWER_ROLE:
+        raise ValueError("unknown role")
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+        raise ValueError("that does not look like an email address")
+    if con.execute("SELECT 1 FROM app_user WHERE email=?", (email,)).fetchone():
+        raise ValueError("that person already has an account")
+
+    token = secrets.token_urlsafe(24)
+    now = datetime.now()
+    invite_id = f"inv_{uuid.uuid4().hex[:10]}"
+    con.execute(
+        """INSERT INTO invite (invite_id, company_id, email, role, token_hash,
+                               created_by, created_at, expires_at)
+           VALUES (?,?,?,?,?,?,?,?)""",
+        (invite_id, company_id, email, role, _token_hash(token), created_by,
+         now.replace(microsecond=0).isoformat(),
+         (now + timedelta(days=INVITE_DAYS)).replace(microsecond=0).isoformat()))
+    con.commit()
+    return {"invite_id": invite_id, "email": email, "role": role,
+            "expires_in_days": INVITE_DAYS}, token
+
+
+def peek_invite(con: sqlite3.Connection, token: str) -> dict | None:
+    row = con.execute(
+        """SELECT i.*, c.name AS company_name FROM invite i
+           JOIN company c ON c.company_id = i.company_id
+           WHERE i.token_hash=?""", (_token_hash(token),)).fetchone()
+    if not row or row["accepted_at"] or row["expires_at"] <= datetime.now().isoformat():
+        return None
+    return {"email": row["email"], "role": row["role"],
+            "company_name": row["company_name"], "company_id": row["company_id"],
+            "invite_id": row["invite_id"]}
+
+
+def accept_invite(con: sqlite3.Connection, token: str, name: str,
+                  password: str) -> dict:
+    invite = peek_invite(con, token)
+    if not invite:
+        raise ValueError("that invitation is invalid or has expired")
+    user = create_user(con, invite["company_id"], invite["email"], name,
+                       password, invite["role"])
+    con.execute("UPDATE invite SET accepted_at=? WHERE invite_id=?",
+                (datetime.now().replace(microsecond=0).isoformat(), invite["invite_id"]))
+    con.commit()
+    return user
+
+
+# ─────────────────────────────────────────────────────────── password reset
+def create_reset(con: sqlite3.Connection, email: str) -> tuple[str | None, str | None]:
+    """Returns (user_id, token) or (None, None). Callers must not reveal which."""
+    row = con.execute("SELECT user_id FROM app_user WHERE email=?",
+                      (email.strip().lower(),)).fetchone()
+    if not row:
+        return None, None
+    token = secrets.token_urlsafe(24)
+    now = datetime.now()
+    con.execute("DELETE FROM reset WHERE user_id=?", (row["user_id"],))
+    con.execute(
+        "INSERT INTO reset (token_hash, user_id, created_at, expires_at) VALUES (?,?,?,?)",
+        (_token_hash(token), row["user_id"],
+         now.replace(microsecond=0).isoformat(),
+         (now + timedelta(minutes=RESET_MINUTES)).replace(microsecond=0).isoformat()))
+    con.commit()
+    return row["user_id"], token
+
+
+def peek_reset(con: sqlite3.Connection, token: str) -> dict | None:
+    row = con.execute(
+        """SELECT r.*, u.email FROM reset r JOIN app_user u ON u.user_id = r.user_id
+           WHERE r.token_hash=?""", (_token_hash(token),)).fetchone()
+    if not row or row["used_at"] or row["expires_at"] <= datetime.now().isoformat():
+        return None
+    return {"user_id": row["user_id"], "email": row["email"]}
+
+
+def consume_reset(con: sqlite3.Connection, token: str, password: str) -> dict:
+    target = peek_reset(con, token)
+    if not target:
+        raise ValueError("that reset link is invalid or has expired")
+    if len(password) < 8:
+        raise ValueError("password must be at least 8 characters")
+    con.execute("UPDATE app_user SET password_hash=? WHERE user_id=?",
+                (hash_password(password), target["user_id"]))
+    con.execute("UPDATE reset SET used_at=? WHERE token_hash=?",
+                (datetime.now().replace(microsecond=0).isoformat(), _token_hash(token)))
+    con.execute("DELETE FROM session WHERE user_id=?", (target["user_id"],))
+    con.commit()
+    return target
+
+
+def purge_expired_tokens(con: sqlite3.Connection) -> dict:
+    now = datetime.now().isoformat()
+    invites = con.execute("DELETE FROM invite WHERE expires_at <= ?", (now,)).rowcount
+    resets = con.execute("DELETE FROM reset WHERE expires_at <= ?", (now,)).rowcount
+    con.commit()
+    return {"invites": invites, "resets": resets}

@@ -26,7 +26,7 @@ import pandas as pd
 from .config import AUTHORITY, CORPUS_XLSX, DB_PATH
 from .schema import Record
 
-SCHEMA_VERSION = "5"
+SCHEMA_VERSION = "6"
 DEMO_COMPANY = "demo"
 
 SCHEMA = """
@@ -40,6 +40,8 @@ DROP TABLE IF EXISTS session;
 DROP TABLE IF EXISTS app_user;
 DROP TABLE IF EXISTS company;
 DROP TABLE IF EXISTS review;
+DROP TABLE IF EXISTS invite;
+DROP TABLE IF EXISTS reset;
 DROP TABLE IF EXISTS meta;
 
 -- ── tenants ────────────────────────────────────────────────────────────────
@@ -133,6 +135,29 @@ CREATE TABLE person (
     name       TEXT NOT NULL,
     team       TEXT,
     role       TEXT
+);
+
+-- an admin invites a teammate by email; the token is single-use and expires
+CREATE TABLE invite (
+    invite_id   TEXT PRIMARY KEY,
+    company_id  TEXT NOT NULL,
+    email       TEXT NOT NULL,
+    role        TEXT NOT NULL,
+    token_hash  TEXT NOT NULL,
+    created_by  TEXT,
+    created_at  TEXT NOT NULL,
+    expires_at  TEXT NOT NULL,
+    accepted_at TEXT
+);
+CREATE INDEX ix_invite_token ON invite(token_hash);
+
+-- password reset: one live token per request, single use, 1 hour
+CREATE TABLE reset (
+    token_hash TEXT PRIMARY KEY,
+    user_id    TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    used_at    TEXT
 );
 
 -- records stored but not yet understood by a human

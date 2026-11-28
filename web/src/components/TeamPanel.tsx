@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { changeRole, inviteMember, removeMember } from "../api";
+import { changeRole, inviteByEmail, removeMember } from "../api";
 import type { Me, TeamMember } from "../types";
 
 const ROLES = ["admin", "manager", "staff", "external"];
@@ -19,12 +19,12 @@ export default function TeamPanel({
   onChanged: () => void;
 }) {
   const [open, setOpen] = useState(false);
-  const [name, setName] = useState("");
   const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
   const [role, setRole] = useState("staff");
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [inviteLink, setInviteLink] = useState<string | null>(null);
+  const [emailed, setEmailed] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const isAdmin = me.user?.role === "admin";
@@ -34,18 +34,30 @@ export default function TeamPanel({
     setBusy(true);
     setError(null);
     setNotice(null);
+    setInviteLink(null);
     try {
-      await inviteMember({ name, email, password, role });
-      setNotice(`${name} can now sign in as ${role}.`);
-      setName("");
+      const res = await inviteByEmail(email, role);
+      setInviteLink(res.link);
+      setEmailed(res.emailed);
+      setNotice(res.emailed
+        ? `Invitation emailed to ${res.email}.`
+        : `Invitation created for ${res.email} as ${role}.`);
       setEmail("");
-      setPassword("");
-      setOpen(false);
       onChanged();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "could not add that person");
+      setError(e instanceof Error ? e.message : "could not create that invitation");
     } finally {
       setBusy(false);
+    }
+  };
+
+  const copy = async () => {
+    if (!inviteLink) return;
+    try {
+      await navigator.clipboard.writeText(inviteLink);
+      setNotice("Link copied. Send it however you like — it works once, for 7 days.");
+    } catch {
+      setNotice("Could not copy — select the link and copy it manually.");
     }
   };
 
@@ -90,41 +102,45 @@ export default function TeamPanel({
       {error && <p className="banner error">{error}</p>}
       {notice && <p className="banner ok">{notice}</p>}
 
+      {inviteLink && (
+        <div className="invite-result">
+          <p className="muted">
+            {emailed
+              ? "Email sent. The link is also here in case it lands in spam:"
+              : "Email is not configured in this build — send this link to them yourself:"}
+          </p>
+          <div className="invite-link">
+            <code>{inviteLink}</code>
+            <button className="ghost small" onClick={copy}>Copy</button>
+            <a className="ghost small" href={`mailto:?body=${encodeURIComponent(inviteLink)}`}>
+              Open mail
+            </a>
+          </div>
+          <p className="hint">Single use · expires in 7 days.</p>
+        </div>
+      )}
+
       {open && isAdmin && (
         <div className="inline-form">
-          <div className="row2">
-            <label>
-              Name
-              <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Ravi Kumar" />
-            </label>
-            <label>
-              Email
-              <input type="email" value={email} onChange={(e) => setEmail(e.target.value)}
-                     placeholder="ravi@company.com" />
-            </label>
-          </div>
-          <div className="row2">
-            <label>
-              Temporary password
-              <input type="text" value={password} onChange={(e) => setPassword(e.target.value)}
-                     placeholder="at least 8 characters" />
-            </label>
-            <label>
-              Role
-              <select value={role} onChange={(e) => setRole(e.target.value)}>
-                {ROLES.map((r) => (
-                  <option key={r} value={r}>{r} — {CAN[r]}</option>
-                ))}
-              </select>
-            </label>
-          </div>
-          <button className="primary" onClick={invite} disabled={busy || !name || !email || password.length < 8}>
-            {busy ? "adding…" : "Add to workspace"}
+          <label>
+            Their email
+            <input type="email" value={email} onChange={(e) => setEmail(e.target.value)}
+                   placeholder="ravi@company.com" />
+          </label>
+          <label>
+            Role
+            <select value={role} onChange={(e) => setRole(e.target.value)}>
+              {ROLES.map((r) => (
+                <option key={r} value={r}>{r} — {CAN[r]}</option>
+              ))}
+            </select>
+            <span className="field-hint">
+              They receive a single-use link, choose their own password, and join.
+            </span>
+          </label>
+          <button className="primary" onClick={invite} disabled={busy || !email}>
+            {busy ? "creating…" : "Create invitation link"}
           </button>
-          <p className="hint">
-            There is no email delivery here — tell them the password yourself. They can
-            sign in immediately.
-          </p>
         </div>
       )}
 

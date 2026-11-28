@@ -60,12 +60,45 @@ claim; they stay stored and citable but will not answer questions until reviewed
 
 | Route | Body | Notes |
 |---|---|---|
-| `POST /auth/invite` | `{email,name,password,role}` | adds a member to **your** company |
+| `POST /auth/invite` | `{email,role}` | returns a single-use link, valid 7 days |
+| `GET /auth/invite/{token}` | — | preview: company, email, role — `410` if dead |
+| `POST /auth/accept-invite` | `{token,name,password}` | sets the password, signs in |
 | `PATCH /auth/users/{id}` | `{role}` | `400` if it would demote the last admin |
 | `DELETE /auth/users/{id}` | — | `400` on yourself or the last admin |
 
-Roles: `admin` · `manager` · `staff` · `external`. They map to the access gate as
+Roles: `admin` · `manager` · `staff` · `external` → access gate
 `Manager` · `Manager` · `Staff` · `External`.
+
+```json
+POST /auth/invite  {"email":"ravi@company.com","role":"manager"}
+{
+  "invite_id": "inv_619f052698", "email": "ravi@company.com", "role": "manager",
+  "expires_in_days": 7, "emailed": false,
+  "link": "https://…/ui/join?token=3vjkon3ws…",
+  "note": "email is not configured, so here is the link to send yourself"
+}
+```
+
+The raw token is never stored — only its SHA-256. Accepting is one-shot: a second
+attempt returns `400`.
+
+## Password reset
+
+| Route | Body | Notes |
+|---|---|---|
+| `POST /auth/forgot` | `{email}` | **always** the same message, so it cannot enumerate accounts |
+| `GET /auth/reset/{token}` | — | preview the email the link belongs to |
+| `POST /auth/reset` | `{token,password}` | one-shot; also signs the user out everywhere |
+
+```json
+POST /auth/forgot {"email":"ravi@company.com"}
+{"ok": true, "message": "Email is not configured in this build, so here is the reset link — a real deployment would email it.",
+ "link": "https://…/ui/reset?token=Q-jZAqeC…"}
+```
+
+`link` is only present when SMTP is **not** configured. Set `SMTP_HOST`, `SMTP_PORT`,
+`SMTP_USER`, `SMTP_PASS`, `MAIL_FROM` and the same endpoint emails it instead and
+omits the link. Tokens expire after 60 minutes.
 
 ## Writing to the record
 

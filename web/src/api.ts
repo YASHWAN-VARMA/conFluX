@@ -124,3 +124,36 @@ export const resolveReview = (
 
 export const dismissReview = (recordId: string) =>
   json<{ ok: boolean }>(`/review/${recordId}`, { method: "DELETE" });
+
+// ── invites + password reset ───────────────────────────────────────────────
+export const inviteByEmail = (email: string, role: string) =>
+  json<{ ok: boolean; link: string; emailed: boolean; note: string;
+         email: string; role: string; expires_in_days: number }>("/auth/invite", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email, role }),
+  });
+
+export const previewInvite = (token: string) =>
+  json<{ email: string; role: string; company_name: string }>(
+    `/auth/invite/${encodeURIComponent(token)}`);
+
+export const acceptInvite = (token: string, name: string, password: string) =>
+  json<{ ok: boolean }>("/auth/accept-invite", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ token, name, password }),
+  });
+
+export const forgotPassword = (email: string) =>
+  json<{ ok: boolean; message: string; link?: string }>("/auth/forgot", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email }),
+  });
+
+export const previewReset = (token: string) =>
+  json<{ email: string }>(`/auth/reset/${encodeURIComponent(token)}`);
+
+export const resetPassword = (token: string, password: string) =>
+  json<{ ok: boolean; message: string }>("/auth/reset", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ token, password }),
+  });
