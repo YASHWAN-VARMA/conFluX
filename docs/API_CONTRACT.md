@@ -56,6 +56,59 @@ claim; they stay stored and citable but will not answer questions until reviewed
 
 ### `GET /uploads` — upload history for the session's company.
 
+## Team management *(admin only)*
+
+| Route | Body | Notes |
+|---|---|---|
+| `POST /auth/invite` | `{email,name,password,role}` | adds a member to **your** company |
+| `PATCH /auth/users/{id}` | `{role}` | `400` if it would demote the last admin |
+| `DELETE /auth/users/{id}` | — | `400` on yourself or the last admin |
+
+Roles: `admin` · `manager` · `staff` · `external`. They map to the access gate as
+`Manager` · `Manager` · `Staff` · `External`.
+
+## Writing to the record
+
+### `POST /records` *(session, admin/manager/staff)*
+Add a meeting, document or message by hand.
+
+```json
+{"project_id":"acme-P001","kind":"meeting","title":"Ops review",
+ "body":"Final revision: release window is Thursday 09:00, replacing Tuesday 10:00; reason: month-end finance freeze.",
+ "status":"Ratified","visibility":"Internal"}
+```
+
+```json
+{"record":{"record_id":"acme-N021","kind":"meeting","status":"Ratified"},
+ "claims":[{"attribute":"release window","value":"Thursday 09:00","reason":"month-end finance freeze"}],
+ "needs_review":false}
+```
+
+`kind` must be `document|meeting|message`, and `status` must be legal for that kind
+(document: Approved/Draft/Reference/Unapproved, meeting: Ratified, message: Chatter).
+The same extractor that reads the workbook reads this. **Supersession:** a claim that
+says "replacing X" supersedes an earlier live claim carrying X, even if that claim
+outranks it — so a new meeting can move an approved decision.
+
+### `GET /review` · `POST /review/{id}` · `DELETE /review/{id}`
+The queue of records that were stored but produced no claim.
+
+```json
+{"records":[{"record_id":"acme-N021","body":"…","status":"Ratified",
+             "suggested_attribute":"retention question review",
+             "suggested_value":"after the quarter closes"}]}
+```
+
+`POST /review/{id}` with `{attribute,value,reason?}` confirms a claim. The value must
+appear in the record text — a claim the source does not support is rejected `400`.
+`DELETE /review/{id}` says "no decision here" and drops it from the queue.
+
+> **The model-proposal rule.** Anything a model extracts is stored as
+> `suggested_*` on the review row and shown pre-filled to a human. It is never
+> written to `claim`, so it can never answer a question before somebody confirms
+> it. `claims_by_model` in an ingestion report is therefore always `0` by
+> construction.
+
 ## Cost
 
 ### `GET /cost`

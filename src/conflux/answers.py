@@ -41,8 +41,12 @@ def _visible_claims(con: sqlite3.Connection, pid: str, role: str,
 
 
 def _head(rows: list[sqlite3.Row]) -> sqlite3.Row | None:
-    approved = [r for r in rows if r["status"] == "Approved"]
-    return max(approved, key=lambda r: r["ts"]) if approved else None
+    """The authoritative record: an approval outranks minutes, then recency."""
+    graded = [r for r in rows if r["status"] in ("Approved", "Ratified")]
+    if not graded:
+        return None
+    order = {"Approved": 5, "Ratified": 4}
+    return max(graded, key=lambda r: (order.get(r["status"], 0), r["ts"]))
 
 
 def _cite(row: sqlite3.Row, role_in_answer: str) -> Citation:

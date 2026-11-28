@@ -67,6 +67,19 @@ Index: `(project_id, visibility, ts)`.
 
 Index: `(project_id, attribute, status, ts)`.
 
+## `review` — records stored but not yet understood
+
+| Column | Notes |
+|---|---|
+| `record_id` | PK, FK to `record` |
+| `company_id` | tenant |
+| `added_at` | when it entered the queue |
+| `suggested_attribute` · `suggested_value` · `suggested_reason` | what the **model** proposed. Never a claim. |
+
+A row leaves the queue when a human confirms a claim (`POST /review/{id}`) or dismisses
+it. `claim.extractor` is then `manual`, which is how you tell a confirmed claim from a
+rule-extracted one.
+
 ## `project` (20) · `person` (30) · `meta` · `query_log`
 
 | Table | Purpose |
@@ -77,6 +90,13 @@ Index: `(project_id, attribute, status, ts)`.
 | `query_log` | audit: every question, verdict, citations, withheld count, latency |
 
 ---
+
+## Authority and supersession
+
+`Approved` and `Ratified` are both decision-grade; a document outranks minutes on a tie,
+then recency decides. An explicit **"replacing X"** statement supersedes an earlier live
+claim carrying X **even if the earlier claim outranks it** — that is how a newly added
+meeting can move an approved decision.
 
 ## Authority ranks (single source of truth: `config.AUTHORITY`)
 

@@ -194,7 +194,13 @@ export default function App() {
 
         <section className="work">
           {view === "workspace" && me ? (
-            <WorkspacePanel me={me} onUploaded={refreshData} />
+            <WorkspacePanel
+              me={me}
+              projects={projects}
+              onChanged={() => {
+                void refreshSession().then(refreshData);
+              }}
+            />
           ) : projects.length === 0 ? (
             <div className="empty">
               <h2>This workspace has no records yet</h2>

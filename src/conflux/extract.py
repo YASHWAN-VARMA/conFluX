@@ -205,3 +205,19 @@ def extract_with_llm(record: Record) -> list[Claim] | None:
             extractor="llm",
         ))
     return out or None
+
+
+def persist_add(con: sqlite3.Connection, claims: list[Claim],
+                company_id: str = "demo") -> None:
+    """Insert claims without clearing the tenant's ledger (persist() replaces)."""
+    con.executemany(
+        """INSERT OR REPLACE INTO claim (claim_id, company_id, record_id, project_id,
+                                         attribute, value, status, ts, visibility, reason,
+                                         replaced_value, alternative, confidence, extractor,
+                                         authority)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+        [(c.claim_id, company_id, c.record_id, c.project_id, c.attribute, c.value,
+          c.status, c.ts, c.visibility, c.reason, c.replaced_value, c.alternative,
+          c.confidence, c.extractor, AUTHORITY.get(c.status, 0)) for c in claims],
+    )
+    con.commit()

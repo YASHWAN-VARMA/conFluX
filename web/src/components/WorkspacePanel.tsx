@@ -1,19 +1,25 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { getCost, getUploads, uploadWorkbook } from "../api";
-import type { Cost, Me, UploadResult, UploadRow } from "../types";
+import { getCost, getReview, getUploads, uploadWorkbook } from "../api";
+import type { Cost, Me, Project, ReviewRecord, UploadResult, UploadRow } from "../types";
+import ComposerPanel from "./ComposerPanel";
+import ReviewPanel from "./ReviewPanel";
+import TeamPanel from "./TeamPanel";
 
 export default function WorkspacePanel({
   me,
-  onUploaded,
+  projects,
+  onChanged,
 }: {
   me: Me;
-  onUploaded: () => void;
+  projects: Project[];
+  onChanged: () => void;
 }) {
   const [result, setResult] = useState<UploadResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [history, setHistory] = useState<UploadRow[]>([]);
   const [cost, setCost] = useState<Cost | null>(null);
+  const [review, setReview] = useState<ReviewRecord[]>([]);
   const [drag, setDrag] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
 
@@ -21,13 +27,19 @@ export default function WorkspacePanel({
 
   const refresh = useCallback(async () => {
     try {
-      const [u, c] = await Promise.all([getUploads(), getCost()]);
+      const [u, c, r] = await Promise.all([getUploads(), getCost(), getReview()]);
       setHistory(u.uploads);
       setCost(c);
+      setReview(r.records);
     } catch {
       /* non-fatal */
     }
   }, []);
+
+  const refreshAll = useCallback(() => {
+    void refresh();
+    onChanged();
+  }, [refresh, onChanged]);
 
   useEffect(() => {
     void refresh();
@@ -40,8 +52,7 @@ export default function WorkspacePanel({
     try {
       const res = await uploadWorkbook(file);
       setResult(res);
-      onUploaded();
-      void refresh();
+      refreshAll();
     } catch (e) {
       setError(e instanceof Error ? e.message : "upload failed");
     } finally {
@@ -120,6 +131,13 @@ export default function WorkspacePanel({
 
       {result && <IngestionReport result={result} />}
 
+
+      <ComposerPanel projects={projects} onAdded={refreshAll} />
+
+      <ReviewPanel records={review} onChanged={refreshAll} />
+
+      <TeamPanel me={me} onChanged={refreshAll} />
+
       {history.length > 0 && (
         <section className="panel">
           <h3>Upload history</h3>
@@ -129,21 +147,6 @@ export default function WorkspacePanel({
                 <span className={`st ${u.status}`}>{u.status}</span>
                 <span className="uname">{u.filename}</span>
                 <span className="muted">{u.created_at.replace("T", " ")}</span>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-
-      {me.team && me.team.length > 0 && (
-        <section className="panel">
-          <h3>Team ({me.team.length})</h3>
-          <ul className="team">
-            {me.team.map((t) => (
-              <li key={t.user_id}>
-                <b>{t.name}</b>
-                <span className="role-badge">{t.role}</span>
-                <span className="muted">{t.email}</span>
               </li>
             ))}
           </ul>
@@ -169,7 +172,7 @@ function IngestionReport({ result }: { result: UploadResult }) {
         <Stat label="people" value={r.people} />
         <Stat label="claims" value={r.claims} />
         <Stat label="rule-based" value={r.claims_by_rule} />
-        <Stat label="from model" value={r.claims_by_model} />
+        <Stat label="model suggestions" value={r.suggestions ?? 0} />
       </div>
 
       <div className="coverage">

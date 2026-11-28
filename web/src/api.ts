@@ -1,4 +1,7 @@
-import type { Answer, Cost, Me, Project, Role, SuggestionGroup, UploadResult, UploadRow } from "./types";
+import type {
+  Answer, ComposeResult, Cost, Me, Project, ReviewRecord, Role, SuggestionGroup,
+  UploadResult, UploadRow,
+} from "./types";
 
 // Same-origin by default: the bundle is served by the API itself at /ui,
 // and the Vite dev server proxies the same paths to :8000.
@@ -82,3 +85,42 @@ export async function uploadWorkbook(file: File): Promise<UploadResult> {
 
 export const getUploads = () => json<{ uploads: UploadRow[] }>("/uploads");
 export const getCost = () => json<Cost>("/cost");
+
+// ── team ───────────────────────────────────────────────────────────────────
+export const inviteMember = (body: {
+  email: string; name: string; password: string; role: string;
+}) => json<{ ok: boolean }>("/auth/invite", {
+  method: "POST", headers: { "Content-Type": "application/json" },
+  body: JSON.stringify(body),
+});
+
+export const changeRole = (userId: string, role: string) =>
+  json<{ ok: boolean }>(`/auth/users/${userId}`, {
+    method: "PATCH", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ role }),
+  });
+
+export const removeMember = (userId: string) =>
+  json<{ ok: boolean }>(`/auth/users/${userId}`, { method: "DELETE" });
+
+// ── composer + review ──────────────────────────────────────────────────────
+export const addRecord = (body: {
+  project_id: string; kind: string; body: string; title?: string;
+  status?: string; visibility?: string; ts?: string;
+}) => json<ComposeResult>("/records", {
+  method: "POST", headers: { "Content-Type": "application/json" },
+  body: JSON.stringify(body),
+});
+
+export const getReview = () => json<{ records: ReviewRecord[] }>("/review");
+
+export const resolveReview = (
+  recordId: string,
+  body: { attribute: string; value: string; reason?: string },
+) => json<{ claim_id: string }>(`/review/${recordId}`, {
+  method: "POST", headers: { "Content-Type": "application/json" },
+  body: JSON.stringify(body),
+});
+
+export const dismissReview = (recordId: string) =>
+  json<{ ok: boolean }>(`/review/${recordId}`, { method: "DELETE" });

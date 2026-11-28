@@ -25,7 +25,7 @@ from .answers import answer_question
 from .cli import log_query
 from .config import DB_PATH, LLM, ROOT
 from .ingest import connect
-from . import pipeline
+from . import compose, pipeline
 from .nlu import narrate
 from .samples import GROUPS
 
@@ -80,6 +80,26 @@ class SignupRequest(BaseModel):
 class LoginRequest(BaseModel):
     email: str
     password: str
+
+
+class ComposeRequest(BaseModel):
+    project_id: str
+    kind: str = Field(pattern="^(document|meeting|message)$")
+    body: str = Field(min_length=10, max_length=20000)
+    title: str = ""
+    status: str | None = None
+    visibility: str = "Internal"
+    ts: str | None = None
+
+
+class RoleRequest(BaseModel):
+    role: str = Field(pattern="^(admin|manager|staff|external)$")
+
+
+class ReviewClaimRequest(BaseModel):
+    attribute: str = Field(min_length=2, max_length=60)
+    value: str = Field(min_length=1, max_length=200)
+    reason: str | None = None
 
 
 class InviteRequest(BaseModel):
@@ -198,6 +218,112 @@ def list_uploads(conflux_session: str | None = Cookie(default=None)) -> dict:
     if not s:
         return {"uploads": [], "note": "sign in to see upload history"}
     return {"uploads": pipeline.uploads_for(con, s["company_id"])}
+
+
+# ─────────────────────────────────────────────────────────── team management
+def _require_admin(conflux_session: str | None, con):
+    s = auth.get_session(con, conflux_session)
+    if not s:
+        raise HTTPException(401, "sign in first")
+    if s["role"] != "admin":
+        raise HTTPException(403, "only an admin can manage the team")
+    return s
+
+
+@app.patch("/auth/users/{user_id}")
+def change_role(user_id: str, req: RoleRequest,
+                conflux_session: str | None = Cookie(default=None)) -> dict:
+    con = connect()
+    s = _require_admin(conflux_session, con)
+    target = con.execute("SELECT * FROM app_user WHERE user_id=? AND company_id=?",
+                         (user_id, s["company_id"])).fetchone()
+    if not target:
+        raise HTTPException(404, "no such user in this workspace")
+    if target["role"] == "admin" and req.role != "admin":
+        admins = con.execute("SELECT count(*) FROM app_user WHERE company_id=? AND role='admin'",
+                             (s["company_id"],)).fetchone()[0]
+        if admins <= 1:
+            raise HTTPException(400, "this is the only admin — promote someone else first")
+    con.execute("UPDATE app_user SET role=? WHERE user_id=?", (req.role, user_id))
+    con.commit()
+    return {"ok": True, "user_id": user_id, "role": req.role}
+
+
+@app.delete("/auth/users/{user_id}")
+def remove_user(user_id: str,
+                conflux_session: str | None = Cookie(default=None)) -> dict:
+    con = connect()
+    s = _require_admin(conflux_session, con)
+    if user_id == s["user_id"]:
+        raise HTTPException(400, "you cannot remove your own account")
+    target = con.execute("SELECT * FROM app_user WHERE user_id=? AND company_id=?",
+                         (user_id, s["company_id"])).fetchone()
+    if not target:
+        raise HTTPException(404, "no such user in this workspace")
+    if target["role"] == "admin":
+        admins = con.execute("SELECT count(*) FROM app_user WHERE company_id=? AND role='admin'",
+                             (s["company_id"],)).fetchone()[0]
+        if admins <= 1:
+            raise HTTPException(400, "this is the only admin")
+    con.execute("DELETE FROM session WHERE user_id=?", (user_id,))
+    con.execute("DELETE FROM app_user WHERE user_id=?", (user_id,))
+    con.commit()
+    return {"ok": True, "user_id": user_id}
+
+
+# ─────────────────────────────────────────────────────────── composer
+@app.post("/records")
+def add_record(req: ComposeRequest,
+               conflux_session: str | None = Cookie(default=None)) -> dict:
+    """Add a meeting note, document or message to the workspace by hand."""
+    con = connect()
+    s = auth.get_session(con, conflux_session)
+    if not s:
+        raise HTTPException(401, "sign in to add records")
+    if s["role"] not in ("admin", "manager", "staff"):
+        raise HTTPException(403, "your role cannot add records")
+    try:
+        return compose.add_record(
+            con, s["company_id"], s["slug"], project_id=req.project_id,
+            kind=req.kind, body=req.body, title=req.title, status=req.status,
+            visibility=req.visibility, ts=req.ts)
+    except compose.ComposeError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+# ─────────────────────────────────────────────────────────── review queue
+@app.get("/review")
+def review_queue(conflux_session: str | None = Cookie(default=None)) -> dict:
+    con = connect()
+    s = auth.get_session(con, conflux_session)
+    if not s:
+        return {"records": [], "note": "sign in to see the review queue"}
+    return {"records": compose.list_review(con, s["company_id"])}
+
+
+@app.post("/review/{record_id}")
+def review_resolve(record_id: str, req: ReviewClaimRequest,
+                   conflux_session: str | None = Cookie(default=None)) -> dict:
+    con = connect()
+    s = auth.get_session(con, conflux_session)
+    if not s or s["role"] not in ("admin", "manager", "staff"):
+        raise HTTPException(403, "you cannot resolve review items")
+    try:
+        return compose.resolve_review(con, s["company_id"], record_id,
+                                      attribute=req.attribute, value=req.value,
+                                      reason=req.reason)
+    except compose.ComposeError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.delete("/review/{record_id}")
+def review_dismiss(record_id: str,
+                   conflux_session: str | None = Cookie(default=None)) -> dict:
+    con = connect()
+    s = auth.get_session(con, conflux_session)
+    if not s or s["role"] not in ("admin", "manager"):
+        raise HTTPException(403, "you cannot dismiss review items")
+    return compose.dismiss_review(con, s["company_id"], record_id)
 
 
 # ─────────────────────────────────────────────────────────── ask

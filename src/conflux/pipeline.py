@@ -86,18 +86,34 @@ def ingest_workbook(con: sqlite3.Connection, path: Path, company_id: str,
                 if r.kind in ("document", "meeting")
                 and not con.execute("SELECT 1 FROM claim WHERE record_id=?",
                                     (r.record_id,)).fetchone()]
-    model_claims, needs_review, model_used = [], [], 0
-    if use_model and unparsed:
-        for rec in unparsed[:model_budget]:
-            got = extract_with_llm(rec)
-            model_used += 1
-            if got is None:
-                needs_review.append(rec.record_id)
-            else:
-                model_claims.extend(got)
-        if model_claims:
-            persist(con, claims + model_claims, company_id=company_id)
-        needs_review.extend(r.record_id for r in unparsed[model_budget:])
+    # Documents the rules could not parse are QUEUED, never auto-claimed. The model
+    # may propose a claim, which a human then confirms. So `claims_by_model` is
+    # always 0 by construction — that is the guarantee, not an accident.
+    suggestions = 0
+    needs_review: list[str] = []
+    model_used = 0
+    for rec in unparsed[:model_budget] if use_model else []:
+        got = extract_with_llm(rec)
+        model_used += 1
+        sug = got[0] if got else None
+        suggestions += 1 if sug else 0
+        con.execute(
+            """INSERT OR REPLACE INTO review (record_id, company_id, added_at,
+                                              suggested_attribute, suggested_value,
+                                              suggested_reason)
+               VALUES (?,?,?,?,?,?)""",
+            (rec.record_id, company_id,
+             datetime.now().replace(microsecond=0).isoformat(),
+             sug.attribute if sug else None, sug.value if sug else None,
+             sug.reason if sug else None))
+        needs_review.append(rec.record_id)
+    for rec in (unparsed[model_budget:] if use_model else unparsed):
+        con.execute(
+            "INSERT OR IGNORE INTO review (record_id, company_id, added_at) VALUES (?,?,?)",
+            (rec.record_id, company_id, datetime.now().replace(microsecond=0).isoformat()))
+        needs_review.append(rec.record_id)
+    con.commit()
+    model_claims: list = []
 
     total_claims = len(claims) + len(model_claims)
     docs = sum(1 for r in records if r.kind == "document")
@@ -108,7 +124,8 @@ def ingest_workbook(con: sqlite3.Connection, path: Path, company_id: str,
         **stats,
         "claims": total_claims,
         "claims_by_rule": len(claims),
-        "claims_by_model": len(model_claims),
+        "claims_by_model": 0,
+        "suggestions": suggestions,
         "model_calls": model_used,
         "needs_review": needs_review[:25],
         "needs_review_count": len(needs_review),

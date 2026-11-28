@@ -26,7 +26,7 @@ import pandas as pd
 from .config import AUTHORITY, CORPUS_XLSX, DB_PATH
 from .schema import Record
 
-SCHEMA_VERSION = "3"
+SCHEMA_VERSION = "5"
 DEMO_COMPANY = "demo"
 
 SCHEMA = """
@@ -39,6 +39,7 @@ DROP TABLE IF EXISTS upload;
 DROP TABLE IF EXISTS session;
 DROP TABLE IF EXISTS app_user;
 DROP TABLE IF EXISTS company;
+DROP TABLE IF EXISTS review;
 DROP TABLE IF EXISTS meta;
 
 -- ── tenants ────────────────────────────────────────────────────────────────
@@ -132,6 +133,17 @@ CREATE TABLE person (
     name       TEXT NOT NULL,
     team       TEXT,
     role       TEXT
+);
+
+-- records stored but not yet understood by a human
+CREATE TABLE review (
+    record_id           TEXT PRIMARY KEY,
+    company_id          TEXT NOT NULL,
+    added_at            TEXT NOT NULL,
+    -- what the model proposed. NEVER a claim: a human has to confirm it.
+    suggested_attribute TEXT,
+    suggested_value     TEXT,
+    suggested_reason    TEXT
 );
 
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
@@ -241,6 +253,7 @@ def insert_tenant_data(con: sqlite3.Connection, xlsx: Path, company_id: str,
         con.execute("DELETE FROM record WHERE company_id=?", (company_id,))
         con.execute("DELETE FROM project WHERE company_id=?", (company_id,))
         con.execute("DELETE FROM person WHERE company_id=?", (company_id,))
+        con.execute("DELETE FROM review WHERE company_id=?", (company_id,))
 
     con.executemany(
         """INSERT INTO record (record_id, company_id, kind, project_id, ts, author_id,

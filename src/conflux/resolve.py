@@ -174,7 +174,22 @@ def resolve(con: sqlite3.Connection, question: str, role: str,
                     "specific attribute you asked about.")
         return ans
 
-    approved = [c for c in claims if c.status == "Approved"]
+    # A decision can be recorded by an approved document or by ratified minutes.
+    DECISION_STATUSES = ("Approved", "Ratified")
+    decision = [c for c in claims if c.status in DECISION_STATUSES]
+    # An explicit "replacing X" statement is a revision event: it supersedes an
+    # earlier claim carrying that value even if the earlier one outranks it.
+    superseded_ids = set()
+    for c in decision:
+        if not c.replaced_value:
+            continue
+        for other in decision:
+            if (other.record_id != c.record_id and other.value == c.replaced_value
+                    and other.ts <= c.ts):
+                superseded_ids.add(other.record_id)
+    live = [c for c in decision if c.record_id not in superseded_ids]
+    head = max(live, key=lambda c: (AUTHORITY.get(c.status, 0), c.ts)) if live else None
+    approved = [head] if head else []
     if not approved:
         weakest = max(claims, key=lambda c: (AUTHORITY.get(c.status, 0), c.ts))
         ans.verdict = Verdict.UNCERTAIN
@@ -188,7 +203,6 @@ def resolve(con: sqlite3.Connection, question: str, role: str,
         ans.confidence = 0.5
         return ans
 
-    head = max(approved, key=lambda c: c.ts)
     previous_value = head.replaced_value
     previous_claim = None
     if previous_value is None:
@@ -201,10 +215,10 @@ def resolve(con: sqlite3.Connection, question: str, role: str,
                 previous_value = previous_claim.value
     if previous_claim is None and previous_value:
         previous_claim = next(
-            (c for c in approved if c.value == previous_value and c.ts < head.ts), None)
+            (c for c in decision if c.value == previous_value and c.ts < head.ts), None)
 
     # ── 6. dispute: two live approvals that disagree without a supersession
-    rivals = [c for c in approved
+    rivals = [c for c in live
               if c.value != head.value and c.record_id != head.record_id]
     unresolved = [c for c in rivals if not (
         head.replaced_value and c.value == head.replaced_value)]
@@ -231,7 +245,8 @@ def resolve(con: sqlite3.Connection, question: str, role: str,
             previous_claim.record_id, "document", previous_claim.status,
             _rec(con, previous_claim.record_id)["body"], "previous"))
 
-    ratified = [c for c in claims if c.status == "Ratified" and c.value == head.value]
+    ratified = [c for c in claims if c.status == "Ratified"
+                and c.value == head.value and c.record_id != head.record_id]
     if ratified:
         ans.citations.append(Citation(ratified[0].record_id, "meeting", "Ratified",
                                       _rec(con, ratified[0].record_id)["body"], "rationale"))

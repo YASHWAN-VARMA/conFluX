@@ -105,6 +105,7 @@ export interface UploadReport {
   claims: number;
   claims_by_rule: number;
   claims_by_model: number;
+  suggestions?: number;
   model_calls: number;
   coverage: { documents: number; documents_with_claim: number; percent: number };
   needs_review_count: number;
@@ -132,3 +133,26 @@ export interface Cost {
 /** Tenant ids are namespaced (`acme-D003`). Show the part a human reads. */
 export const shortId = (id: string): string =>
   id.replace(/^[a-z0-9]*(?:-[a-z0-9]+)*-(?=[DNTPM]\d)/, "");
+
+export interface TeamMember {
+  user_id: string; email: string; name: string; role: string;
+}
+
+export interface ComposeResult {
+  record: {
+    record_id: string; kind: string; project_id: string; status: string;
+    visibility: string; ts: string; title: string; body: string;
+  };
+  claims: { attribute: string | null; value: string | null; reason: string | null }[];
+  needs_review: boolean;
+}
+
+export interface ReviewRecord {
+  record_id: string; kind: string; project_id: string; ts: string;
+  status: string; visibility: string; title: string; body: string;
+  project_name: string | null;
+  /** what the model proposed — never a claim, a human must confirm */
+  suggested_attribute: string | null;
+  suggested_value: string | null;
+  suggested_reason: string | null;
+}
