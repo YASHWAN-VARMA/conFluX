@@ -12,7 +12,8 @@ from conflux.config import LLMConfig
 def _cfg(**kw):
     base = dict(base_url="https://gemini.test/", api_key="g-key", model="g-main",
                 fallbacks=("g-alt",), base_url2="https://groq.test/", api_key2="q-key",
-                model2="q-model", offline=False, timeout=1.0, max_tokens=50)
+                model2="q-model", fallbacks2=(), offline=False, timeout=1.0,
+                max_tokens=50)
     base.update(kw)
     return LLMConfig(**base)
 
@@ -88,3 +89,46 @@ def test_offline_blocks_both(harness, monkeypatch):
     with pytest.raises(llm.LLMUnavailable):
         client.complete_json("s", "u")
     assert calls == []
+
+
+def test_the_backup_provider_has_its_own_model_fallbacks():
+    """A provider can retire a model mid-event, so the backup needs its own list."""
+    cfg = _cfg(model2="q-model", fallbacks2=("q-alt", "q-alt2"))
+    backup = [(u, m) for u, _k, m in cfg.attempts() if "groq.test" in u]
+    assert [m for _u, m in backup] == ["q-model", "q-alt", "q-alt2"]
+
+
+def test_attempts_are_ordered_primary_first_then_backup():
+    cfg = _cfg()
+    models = [m for _u, _k, m in cfg.attempts()]
+    assert models == ["g-main", "g-alt", "q-model"]
+
+
+def test_a_dead_primary_still_answers_from_the_backup(harness):
+    client, calls, state = harness
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(llm, "LLM", _cfg())
+        state["fail_hosts"].add("gemini.test")
+        got = client.complete_json("s", "u-backup")
+    assert got == {"by": "q-model"}
+    assert "groq.test" in client.last_used
+
+
+def test_both_providers_down_raises(harness):
+    client, calls, state = harness
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(llm, "LLM", _cfg())
+        state["fail_hosts"].update({"gemini.test", "groq.test"})
+        with pytest.raises(llm.LLMUnavailable):
+            client.complete_json("s", "u-dead")
+
+
+def test_describe_masks_every_key():
+    from conflux.config import LLMConfig
+    cfg = LLMConfig(base_url="https://g.test", api_key="AQ.SECRETSECRETSECRET",
+                    model="g", base_url2="https://q.test", api_key2="gsk_SECRETSECRET",
+                    model2="q")
+    described = cfg.describe()
+    assert [d["name"] for d in described] == ["primary", "secondary"]
+    for d in described:
+        assert "SECRETSECRETSECRET" not in d["key"]

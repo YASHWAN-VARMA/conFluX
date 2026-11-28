@@ -43,6 +43,10 @@ class LLMConfig:
     base_url2: str = field(default_factory=lambda: os.getenv("LLM2_BASE_URL", ""))
     api_key2: str = field(default_factory=lambda: os.getenv("LLM2_API_KEY", ""))
     model2: str = field(default_factory=lambda: os.getenv("LLM2_MODEL", ""))
+    # A provider retires models (Groq dropped llama-3.3 mid-event), so the backup
+    # gets its own fallback list rather than a single hard-coded model.
+    fallbacks2: tuple[str, ...] = field(default_factory=lambda: tuple(
+        m.strip() for m in os.getenv("LLM2_FALLBACK_MODELS", "").split(",") if m.strip()))
     offline: bool = field(default_factory=lambda: os.getenv("OFFLINE", "0") == "1")
     timeout: float = field(default_factory=lambda: float(os.getenv("LLM_TIMEOUT", "45")))
     max_tokens: int = field(default_factory=lambda: int(os.getenv("LLM_MAX_TOKENS", "500")))
@@ -65,13 +69,34 @@ class LLMConfig:
         if self.primary_ok:
             out += [(self.base_url, self.api_key, m) for m in (self.model, *self.fallbacks)]
         if self.backup_ok:
-            out.append((self.base_url2, self.api_key2, self.model2))
+            out += [(self.base_url2, self.api_key2, m)
+                    for m in (self.model2, *self.fallbacks2)]
         return out
 
     def masked_key(self) -> str:
-        if not self.api_key:
+        return self._mask(self.api_key)
+
+    def masked_key2(self) -> str:
+        return self._mask(self.api_key2)
+
+    @staticmethod
+    def _mask(key: str) -> str:
+        if not key:
             return "(unset)"
-        return f"{self.api_key[:6]}…{self.api_key[-4:]} ({len(self.api_key)} chars)"
+        return f"{key[:6]}…{key[-4:]} ({len(key)} chars)"
+
+    def describe(self) -> list[dict[str, str]]:
+        """Every provider and model in the order it would be tried."""
+        out: list[dict[str, str]] = []
+        if self.primary_ok:
+            out.append({"name": "primary", "base_url": self.base_url,
+                        "key": self.masked_key(), "models": ", ".join(
+                            (self.model, *self.fallbacks))})
+        if self.backup_ok:
+            out.append({"name": "secondary", "base_url": self.base_url2,
+                        "key": self.masked_key2(), "models": ", ".join(
+                            (self.model2, *self.fallbacks2))})
+        return out
 
 
 LLM = LLMConfig()

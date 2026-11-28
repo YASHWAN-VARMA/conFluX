@@ -153,9 +153,12 @@ def cmd_check(args: argparse.Namespace) -> int:
     print("\n  config")
     print(f"    database        {DB_PATH}  "
           f"({'exists' if DB_PATH.exists() else 'MISSING - run ingest'})")
-    print(f"    model           {LLM.model or '(unset)'}")
-    print(f"    base_url        {LLM.base_url or '(unset)'}")
-    print(f"    api key         {LLM.masked_key()}")
+    for i, prov in enumerate(LLM.describe()):
+        print(f"    {(  'providers' if i == 0 else ''):<15} {prov['name']}: {prov['models']}")
+        print(f"    {'':<15} {prov['base_url']}")
+        print(f"    {'':<15} key {prov['key']}")
+    if not LLM.describe():
+        print("    providers       (none — set OFFLINE=1 for template mode)")
     print(f"    offline         {LLM.offline}")
     try:
         con = connect()

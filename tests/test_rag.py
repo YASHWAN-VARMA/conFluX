@@ -40,7 +40,8 @@ def test_invented_citations_are_dropped(con):
 
 
 def test_model_failure_falls_back_to_evidence(con, monkeypatch):
-    monkeypatch.setattr(rag, "Client", lambda: FakeClient(boom=True))
+    # generate() uses the shared client, so that is what must be replaced
+    monkeypatch.setattr(rag, "CLIENT", FakeClient(boom=True))
     ans = answer_question(con, "what do the meetings say about customer acceptance",
                           "Manager")
     assert ans.mode in ("extractive", "ledger")

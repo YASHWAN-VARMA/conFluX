@@ -53,6 +53,7 @@ class Client:
         self._cache: dict[str, dict] = {}
         self._calls = 0
         self._hits = 0
+        self.last_used = ""
         self._load()
 
     # ── cache ────────────────────────────────────────────────────────────
@@ -82,9 +83,10 @@ class Client:
         if not LLM.usable:
             raise LLMUnavailable("LLM disabled or not configured (OFFLINE=1?)")
 
-        key = self._key(LLM.attempts()[0][2], system, user)
+        key = self._key("|".join(m for _u, _k, m in LLM.attempts()), system, user)
         if key in self._cache:
             self._hits += 1
+            self.last_used = self.last_used or "cache"
             return self._cache[key]
 
         # hard stop before we burn credit on a loop
@@ -120,6 +122,7 @@ class Client:
                 state["tokens_in"] += tin
                 state["tokens_out"] += tout
                 _save_spend(state)
+                self.last_used = f"{model} @ {base_url}"
                 return value
             except Exception as exc:               # noqa: BLE001 - try the next model / provider
                 last_error = exc
@@ -131,6 +134,8 @@ class Client:
         return {"calls": self._calls, "cache_hits": self._hits,
                 "cached_entries": len(self._cache),
                 "model": LLM.attempts()[0][2] if LLM.usable else "(offline)",
+                "last_used": self.last_used,
+                "providers": LLM.describe(),
                 "key": LLM.masked_key()}
 
 

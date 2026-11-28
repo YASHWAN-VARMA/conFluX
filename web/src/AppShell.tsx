@@ -120,7 +120,7 @@ export default function AppShell({
     const q = initialQuery.get("q");
     const d = initialQuery.get("as_of");
     const requested = initialQuery.get("view");
-    if (requested && ["home", "search", "projects", "timeline", "history",
+    if (requested && ["search", "projects", "timeline", "history",
                       "guard", "status", "bench", "workspace"].includes(requested)) {
       setView(requested as View);
     }
@@ -135,15 +135,17 @@ export default function AppShell({
   }, [initialQuery, run, booted]);
 
   // a session can expire while Home is open; never leave the main pane blank
-  useEffect(() => {
-    if (view === "home" && !signedIn) setView("search");
-  }, [view, signedIn]);
-
   // First screen after entering (live demo or signed in): only the search icon
   // and its dots. Clicking it opens the full workspace. Deep links skip it.
   const [entered, setEntered] = useState(
     Boolean(initialQuery.get("q") || initialQuery.get("view")),
   );
+
+  // The orb is the demo's front door. Somebody with a session already has a
+  // workspace — dropping them on a blank icon screen hides it.
+  useEffect(() => {
+    if (signedIn) setEntered(true);
+  }, [signedIn]);
 
   const submit = () => {
     if (question.trim().length >= 4) void run(question, effectiveAsOf);

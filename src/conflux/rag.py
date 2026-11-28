@@ -15,7 +15,7 @@ import re
 import sqlite3
 from typing import Any
 
-from .llm import LLMUnavailable, Client
+from .llm import CLIENT, LLMUnavailable, Client
 from .retrieve import quote_from, search
 
 SYSTEM = """You answer questions about one organisation using ONLY the records given.
@@ -125,7 +125,9 @@ def generate(
     user += f"\nRECORDS:\n{_render(rows)}"
 
     try:
-        got = (client or Client()).complete_json(SYSTEM, user)
+        # the shared client, so the in-process cache and the provenance
+        # of the last call survive between questions
+        got = (client or CLIENT).complete_json(SYSTEM, user)
     except LLMUnavailable:
         return None
     except Exception:                                  # noqa: BLE001
@@ -133,7 +135,11 @@ def generate(
 
     text = str(got.get("answer") or "").strip()
     if not text:
-        return None
+        # The model answered, but with nothing usable. That is not the same as
+        # the model being unavailable: say the record does not cover it, rather
+        # than blaming the provider and dumping unrelated records.
+        return {"answer": "", "cites": [], "confidence": 0.0,
+                "insufficient": True, "rows": rows}
 
     known = {r["record_id"] for r in rows}
     cited = [c for c in (got.get("cites") or []) if isinstance(c, str) and c in known]

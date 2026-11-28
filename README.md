@@ -144,6 +144,17 @@ itself, and answers immediately. **736 records, 98% read correctly, no configura
 ---
 
 
+## What's been tested
+
+`make bench` scores the organiser's 14 practice questions and writes
+[docs/EVALUATION.md](docs/EVALUATION.md): **14/14**, every value and reason correct,
+**zero** unauthorised citations. `make test` runs the full suite.
+
+This file deliberately does not quote a test count: it changes every day, and the
+command is one line away. Every number in that report is produced by running the code.
+
+---
+
 ## Run it yourself
 
 ```bash
