@@ -373,6 +373,40 @@ DEFAULT_ACCESS = {
     "Manager": ("Internal", "Restricted"),
 }
 
+# How sensitive a classification is, when the workbook does not tell us.
+LEVEL_RANK = {
+    "public": 0, "open": 0, "external": 0, "unclassified": 0,
+    "internal": 1, "private": 1, "staff": 1,
+    "confidential": 2, "sensitive": 2, "secret": 3,
+    "restricted": 3, "classified": 3, "top secret": 4,
+}
+
+
+def _rank(level: str) -> int:
+    return LEVEL_RANK.get(level.strip().lower(), 2)
+
+
+def derive_access(levels: set[str]) -> dict[str, list[str]]:
+    """Build a role matrix from the classifications a workbook actually uses.
+
+    A fixed default is only correct for the corpus it was written for. With
+    unknown level names it grants nothing, every record becomes invisible, and
+    every question answers "not available" — a configuration bug that looks
+    exactly like a permission decision. So when a workbook ships no Access_Rules,
+    read the matrix off the data: the most permissive role sees everything, staff
+    lose the top tier, and external sees only genuinely public material.
+    """
+    present = sorted({lv for lv in levels if lv}, key=_rank)
+    if not present:
+        return dict(DEFAULT_ACCESS)
+    top = max(_rank(lv) for lv in present)
+    staff = [lv for lv in present if _rank(lv) < top] or list(present)
+    return {
+        "External": [lv for lv in present if _rank(lv) == 0],
+        "Staff": staff,
+        "Manager": list(present),
+    }
+
 
 def seed_access_rules(con: sqlite3.Connection, company_id: str,
                       rules: dict[str, list[str]] | None = None) -> int:
@@ -456,6 +490,17 @@ def insert_tenant_data(con: sqlite3.Connection, xlsx: Path, company_id: str,
     reindex(con, company_id)
 
     rules = _levels_from_rules(xlsx)
+    if not rules:
+        seen = {r.visibility for r in records if r.visibility}
+        rules = derive_access(seen)
+    else:
+        # a level nobody was granted would be invisible to everyone: grant it to
+        # the most permissive role rather than silently hiding the records
+        granted = {lv for lvs in rules.values() for lv in lvs}
+        orphan = {r.visibility for r in records if r.visibility} - granted
+        if orphan:
+            widest = max(rules, key=lambda role: len(rules[role]))
+            rules[widest] = sorted(set(rules[widest]) | orphan)
     seed_access_rules(con, company_id, rules)
     con.commit()
 

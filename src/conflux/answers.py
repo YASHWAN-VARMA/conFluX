@@ -5,6 +5,8 @@ a verdict, a sentence, citations and (where it applies) a timeline or a table.
 """
 from __future__ import annotations
 
+import re
+
 import sqlite3
 from typing import Any, Callable
 
@@ -68,9 +70,10 @@ def _ask_whom(con: sqlite3.Connection, pid: str) -> list[dict[str, Any]]:
         p = _person(con, row["author_id"])
         if p:
             out.append({**p, "why": "authored the decision records for this project"})
-    for row in con.execute("SELECT chair_id FROM record WHERE project_id=? AND kind='meeting'",
-                           (pid,)):
-        p = _person(con, row["chair_id"])
+    for row in con.execute(
+            "SELECT author_id FROM record WHERE project_id=? AND kind='meeting' "
+            "AND author_id IS NOT NULL", (pid,)):
+        p = _person(con, row["author_id"])
         if p and all(x["person_id"] != p["person_id"] for x in out):
             out.append({**p, "why": "chaired the review meeting"})
     return out[:3]
@@ -450,7 +453,9 @@ def answer_question(con: sqlite3.Connection, question: str, role: str,
     except Exception:                    # noqa: BLE001 - never 500 on a demo
         ans = _empty(question, intent, role,
                      "I couldn't resolve that safely, so I'm not answering.")
-    ans.mode = "ledger"
+    # a handler may have answered through retrieval; do not relabel it
+    if not ans.mode:
+        ans.mode = "ledger"
 
     # Only where the deterministic path gave up. A refusal is a decision, not a
     # gap: never route an access refusal through retrieval.
@@ -461,15 +466,51 @@ def answer_question(con: sqlite3.Connection, question: str, role: str,
     return ans
 
 
+def _source_lookup(con, intent, role, question) -> Answer:
+    """What does *this source* say — which is not always the approved value."""
+    forced = _rag_answer(con, question, intent, role,
+                         intent.extras.get("company_id", "demo"),
+                         force=True, focus=_focus(question))
+    if forced is not None:
+        forced.intent = {**(forced.intent or {}), "kind": "source_lookup"}
+        return forced
+    ans = _empty(question, intent, role,
+                 "I could not find a record of that source in the workspace.")
+    quantifier = re.search(r"\bhow (?:many|much)\b", question, re.I)
+    if quantifier:
+        ans.text = ("I couldn't find the source you are referring to, so I won't "
+                    "substitute the approved value for it.")
+    return ans
+
+
+def _focus(question: str) -> str | None:
+    from .rag import focus_of
+    return focus_of(question)
+
+
 def _rag_answer(con, question: str, intent, role: str,
-                company_id: str) -> Answer | None:
+                company_id: str, *, force: bool = False,
+                focus: str | None = None) -> Answer | None:
     """Answer from retrieved records, with the model, or extractively if it is down."""
     from .rag import generate, to_citations
     from .retrieve import search
 
+    from .rag import focus_phrase, source_filter
+    hints = source_filter(question)
     try:
         rows = search(con, question, role, company_id, as_of=intent.as_of,
-                      project_id=intent.project_id, attribute=intent.attribute)
+                      project_id=intent.project_id, attribute=intent.attribute,
+                      **hints)
+        # A question like "what do the pilot notes say about X" names its source
+        # in words the rest of the sentence drowns out. Search that phrase on its
+        # own and merge: the note that says it must reach the context.
+        phrase = focus_phrase(question)
+        if phrase:
+            extra = search(con, phrase, role, company_id, as_of=intent.as_of,
+                           project_id=intent.project_id, limit=4, **hints)
+            seen = {r["record_id"] for r in rows}
+            rows = rows + [r for r in extra if r["record_id"] not in seen]
+            rows = rows[:14]
     except Exception:                    # noqa: BLE001
         return None
     if not rows:
@@ -477,7 +518,7 @@ def _rag_answer(con, question: str, intent, role: str,
 
     got = generate(con, question, role, company_id=company_id,
                    as_of=intent.as_of, project_id=intent.project_id,
-                   attribute=intent.attribute, rows=rows)
+                   attribute=intent.attribute, rows=rows, focus=focus)
 
     if got and not got["insufficient"]:
         cites, rest = to_citations(rows, got["cites"], question)
@@ -569,3 +610,7 @@ def project_detail(con: sqlite3.Connection, project_id: str, role: str,
 
     return {"ok": True, "project": dict(row), "records": records, "claims": claims,
             "timeline": timeline, "withheld": withheld, "levels": levels}
+
+
+# registered here because the handler is defined below the table
+HANDLERS["source_lookup"] = _source_lookup

@@ -25,6 +25,16 @@ from datetime import datetime
 from typing import Any
 
 
+# Questions about what a *specific source* says, rather than what is approved.
+# "what do the pilot notes mention" has a different correct answer from "what is
+# the approved retention", and answering the second when asked the first is wrong.
+SOURCE_CUES = re.compile(
+    r"\b(pilot notes?|the notes?|notes? mention|message says?|messages? say|"
+    r"according to|the draft|draft says?|in the (?:draft|message|notes?)|"
+    r"what did .{2,40} say|chat says?|minutes say|meeting notes?|"
+    r"still say|worded|phrased|quote[sd]? back)\b", re.I)
+
+
 @dataclass
 class Intent:
     kind: str
@@ -197,10 +207,14 @@ def parse(con: sqlite3.Connection, question: str,
     q = " ".join(question.lower().split())
 
     kind = "current"
-    for name, cues in RULES:
-        if any(cue in q for cue in cues):
-            kind = name
-            break
+    if SOURCE_CUES.search(question) and not re.search(
+            r"\b(approved|authoritative|official|current)\b", q):
+        kind = "source_lookup"
+    if kind != "source_lookup":
+        for name, cues in RULES:
+            if any(cue in q for cue in cues):
+                kind = name
+                break
     # "who owns" is an ownership question, not an approval one, unless it says approve
     if kind == "approver" and "who owns" in q and "approv" not in q:
         kind = "approver"

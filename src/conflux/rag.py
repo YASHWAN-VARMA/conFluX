@@ -11,6 +11,7 @@ an extractive answer rather than shipping a made-up source.
 """
 from __future__ import annotations
 
+import re
 import sqlite3
 from typing import Any
 
@@ -30,11 +31,14 @@ Rules, in order of importance:
 4. If two records disagree, say so plainly instead of choosing one.
 5. At most four sentences. Be concrete: quote the value, not a description of it.
 6. Never reveal that a record may exist above the reader's access level.
+7. If FOCUS is set, the question is about what that source says. Answer with what
+   the source states and cite it. If it differs from the approved value, give both
+   and say which is approved.
 
 Return JSON only:
 {"answer": string, "cites": [string], "confidence": 0.0-1.0, "insufficient": boolean}"""
 
-MAX_RECORDS = 8
+MAX_RECORDS = 12
 BODY_CHARS = 420
 
 
@@ -57,6 +61,42 @@ def _render(rows: list[dict[str, Any]]) -> str:
     return "\n\n".join(lines)
 
 
+FOCUS_PATTERNS: list[tuple[str, str]] = [
+    (r"pilot notes?|the notes?|messages?|chat|slack|worded|phrased", "a message or note"),
+    (r"draft", "a draft record"),
+    (r"meeting|minutes|review", "a meeting record"),
+    (r"document|doc\b|policy", "a document"),
+]
+
+
+def source_filter(question: str) -> dict[str, str]:
+    """Which record kind or status the question is pointing at, if any."""
+    q = question
+    if re.search(r"pilot notes?|the notes?|messages?|chat|slack|worded|phrased", q, re.I):
+        return {"prefer_kind": "message"}
+    if re.search(r"\bthe draft\b|draft says?|in the draft", q, re.I):
+        return {"prefer_status": "Draft"}
+    if re.search(r"meeting|minutes|review", q, re.I):
+        return {"prefer_kind": "meeting"}
+    if re.search(r"document|policy", q, re.I):
+        return {"prefer_kind": "document"}
+    return {}
+
+
+def focus_phrase(question: str) -> str | None:
+    """The literal phrase the reader used to point at a source, if any."""
+    m = re.search(r"\b(pilot notes?|the notes?|meeting notes?|the draft|"
+                  r"the messages?|the chat|the minutes)\b", question, re.I)
+    return m.group(1).lower() if m else None
+
+
+def focus_of(question: str) -> str | None:
+    for pattern, label in FOCUS_PATTERNS:
+        if re.search(pattern, question, re.I):
+            return label
+    return None
+
+
 def generate(
     con: sqlite3.Connection,
     question: str,
@@ -67,6 +107,7 @@ def generate(
     attribute: str | None = None,
     rows: list[dict[str, Any]] | None = None,
     client: Client | None = None,
+    focus: str | None = None,
 ) -> dict[str, Any] | None:
     """Return {answer, cites, confidence, insufficient, rows} or None if unusable."""
     if rows is None:
@@ -75,10 +116,13 @@ def generate(
     if not rows:
         return None
 
+    focus = focus or focus_of(question)
     user = (f"QUESTION: {question}\n"
             f"READER ROLE: {role}\n"
-            f"AS OF: {(as_of or 'now')[:10]}\n\n"
-            f"RECORDS:\n{_render(rows)}")
+            f"AS OF: {(as_of or 'now')[:10]}\n")
+    if focus:
+        user += f"FOCUS: the reader is asking about {focus}\n"
+    user += f"\nRECORDS:\n{_render(rows)}"
 
     try:
         got = (client or Client()).complete_json(SYSTEM, user)

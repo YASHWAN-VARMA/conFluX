@@ -62,9 +62,19 @@ def _terms(question: str) -> list[str]:
     return out
 
 
-def _match_query(terms: list[str]) -> str:
-    """Every term quoted, OR-joined: bm25 does the ranking, we never trust syntax."""
-    return " OR ".join('"' + t.replace('"', "") + '"' for t in terms)
+def _match_query(terms: list[str], phrases: list[str] | None = None) -> str:
+    """Quoted terms, OR-joined, with the question's own bigrams as phrases.
+
+    "pilot notes" as a phrase outranks the same two words apart, which is the
+    difference between finding the note that says it and the note that does not.
+    """
+    clauses = ['"' + p.replace('"', "") + '"' for p in (phrases or [])]
+    clauses += ['"' + t.replace('"', "") + '"' for t in terms]
+    return " OR ".join(dict.fromkeys(clauses))
+
+
+def _bigrams(terms: list[str]) -> list[str]:
+    return [f"{a} {b}" for a, b in zip(terms, terms[1:])]
 
 
 def reindex(con: sqlite3.Connection, company_id: str | None = None) -> int:
@@ -102,8 +112,16 @@ def search(
     project_id: str | None = None,
     attribute: str | None = None,
     limit: int = 8,
+    prefer_kind: str | None = None,
+    prefer_status: str | None = None,
 ) -> list[dict[str, Any]]:
-    """Top-k records for a question, already filtered by access and as-of."""
+    """Top-k records for a question, already filtered by access and as-of.
+
+    Ranking is not raw BM25. The score is multiplied by authority, demoted for
+    anything another record supersedes, and — when the question names its source
+    ("the pilot notes", "the draft") — restricted to that kind of record, with a
+    fallback to the whole set when nothing of that kind matches.
+    """
     levels = allowed_levels(con, company_id, role)
     if not levels:
         return []                                  # External: nothing, by construction
@@ -115,7 +133,19 @@ def search(
         return []
 
     marks = ",".join("?" for _ in levels)
-    sql = f"""
+    order = """bm25(record_fts) * CASE r.status
+                   WHEN 'Approved' THEN 3.0
+                   WHEN 'Ratified' THEN 2.5
+                   WHEN 'Reference' THEN 1.5
+                   WHEN 'Draft' THEN 1.0
+                   WHEN 'Unapproved' THEN 0.8
+                   ELSE 0.5 END
+                 * CASE WHEN EXISTS (SELECT 1 FROM record s
+                                     WHERE s.supersedes = r.record_id
+                                       AND s.company_id = r.company_id)
+                        THEN 0.3 ELSE 1.0 END"""
+
+    base = f"""
         SELECT r.record_id, r.kind, r.project_id, r.ts, r.status, r.visibility,
                r.title, r.body, r.author_id, r.supersedes,
                p.project_name,
@@ -131,41 +161,42 @@ def search(
           AND r.company_id = ?
           AND r.visibility IN ({marks})
     """
-    args: list[Any] = [_match_query(terms), company_id, *sorted(levels)]
+    args: list[Any] = [_match_query(terms, _bigrams(terms)), company_id,
+                       *sorted(levels)]
     if as_of:
-        sql += " AND r.ts <= ?"
+        base += " AND r.ts <= ?"
         args.append(as_of)
     if project_id:
-        sql += " AND r.project_id = ?"
+        base += " AND r.project_id = ?"
         args.append(project_id)
-    # Authority-aware ranking: bm25 is negative and lower is better, so a larger
-    # multiplier pushes an approved record above a message that merely uses the
-    # same words. Retrieval must not out-vote the ledger on its own.
-    sql += """ ORDER BY bm25(record_fts) * CASE r.status
-                   WHEN 'Approved' THEN 3.0
-                   WHEN 'Ratified' THEN 2.5
-                   WHEN 'Reference' THEN 1.5
-                   WHEN 'Draft' THEN 1.0
-                   WHEN 'Unapproved' THEN 0.8
-                   ELSE 0.5 END
-                 * CASE WHEN EXISTS (SELECT 1 FROM record s
-                                     WHERE s.supersedes = r.record_id
-                                       AND s.company_id = r.company_id)
-                        THEN 0.3 ELSE 1.0 END,
-                 r.ts DESC LIMIT ?"""
-    args.append(limit)
 
-    try:
-        rows = _dicts(con.execute(sql, args))
-    except sqlite3.OperationalError:
+    def run(extra_where: str = "", extra_args: list[Any] | None = None):
+        sql = base + extra_where + f" ORDER BY {order}, r.ts DESC LIMIT ?"
+        bound = args + (extra_args or []) + [limit]
+        try:
+            rows = _dicts(con.execute(sql, bound))
+        except sqlite3.OperationalError:
+            return None
+        for d in rows:
+            d["score"] = round(float(d.get("score") or 0), 4)
+        return rows
+
+    # the question pointed at a specific source: honour it, but never return
+    # nothing merely because that source has no matching row
+    if prefer_kind:
+        rows = run(" AND r.kind = ?", [prefer_kind])
+        if rows:
+            return rows
+    if prefer_status:
+        rows = run(" AND r.status = ?", [prefer_status])
+        if rows:
+            return rows
+
+    rows = run()
+    if rows is None:
         return _like_fallback(con, terms, company_id, sorted(levels), as_of,
                               project_id, limit)
-
-    out = []
-    for d in rows:
-        d["score"] = round(float(d.get("score") or 0), 4)
-        out.append(d)
-    return out
+    return rows
 
 
 def _like_fallback(con, terms, company_id, levels, as_of, project_id, limit):

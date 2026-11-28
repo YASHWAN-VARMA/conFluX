@@ -180,7 +180,21 @@ extractor for wording it has never seen. Nothing is guessed silently.
 | ingestion | 670 records, 240 claims | **736 records, 146 claims, 98% coverage** |
 | answering | 14/14 benchmark | its own questions: retention 365 (was 180), rotation 30 (was 90) |
 
-## Asking like a person
+## Answering from a named source
+
+"The pilot notes" is not a synonym for "the approved value". Asking *"how many days
+do the pilot notes mention for Beacon analytics"* used to return the approved 90
+days; the notes say 30. The question now routes to retrieval, searches the phrase
+the reader used, and answers from that record with its status attached:
+
+| asked | answered from | result |
+|---|---|---|
+| `how many days do the pilot notes mention` | M027, M035, M043 | **30 days** |
+| `what is the approved retention period` | D008, D007, N002 | **90 days** (ledger) |
+
+## Any workbook, not just ours
+
+
 
 "i want beacon not atlas" used to answer about **Atlas**: project matching returned
 the first project whose first word appeared anywhere in the sentence. It now scores
