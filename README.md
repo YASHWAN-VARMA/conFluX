@@ -143,19 +143,6 @@ itself, and answers immediately. **736 records, 98% read correctly, no configura
 
 ---
 
-## What's been checked
-
-| | |
-|---|---|
-| Organiser's 14 practice questions | **14 / 14** |
-| Values correct | **100%** |
-| Reasons correct | **100%** |
-| Unauthorised information leaked | **0** |
-| Automated tests | **136 passing** |
-
-All of it is produced by running the code (`make bench`, `make test`), not typed in by hand.
-
----
 
 ## Run it yourself
 
