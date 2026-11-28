@@ -70,6 +70,12 @@ export const getSuggestions = () => json<{ groups: SuggestionGroup[] }>("/questi
 export const getBench = () => json<BenchResult>("/bench");
 export const getLog = (limit = 30, preview?: Role | null) =>
   json<{ entries: LogEntry[]; note?: string }>(`/log?limit=${limit}${pv(preview, false)}`);
+export const getGraph = (asOf: string, preview?: Role | null) =>
+  json<import("./types").GraphData>(
+    `/graph?as_of=${encodeURIComponent(asOf.includes("T") ? asOf : `${asOf}T23:59:59`)}${pv(preview, false)}`);
+export const getTrace = (question: string, asOf: string, preview?: Role | null) =>
+  json<import("./types").TraceData>(
+    `/trace?question=${encodeURIComponent(question)}&as_of=${encodeURIComponent(asOf.includes("T") ? asOf : `${asOf}T09:00:00`)}${pv(preview, false)}`);
 export const getCost = () => json<Cost>("/cost");
 export const getProject = (projectId: string, asOf: string) =>
   json<import("./types").ProjectDetail>(
