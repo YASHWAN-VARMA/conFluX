@@ -14,6 +14,10 @@ export default defineConfig({
       "/health": "http://127.0.0.1:8000",
       "/bench": "http://127.0.0.1:8000",
       "/log": "http://127.0.0.1:8000",
+      "/timeline": "http://127.0.0.1:8000",
+      "/auth": "http://127.0.0.1:8000",
+      "/uploads": "http://127.0.0.1:8000",
+      "/cost": "http://127.0.0.1:8000",
     },
   },
 });
