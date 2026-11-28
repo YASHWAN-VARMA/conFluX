@@ -155,6 +155,7 @@ export default function TeamPanel({
               {isAdmin && !self ? (
                 <select
                   className="role-select"
+                  aria-label={`Role for ${t.name}`}
                   value={t.role}
                   onChange={(e) => setMemberRole(t.user_id, e.target.value)}
                 >
@@ -166,7 +167,7 @@ export default function TeamPanel({
                 <span className="role-badge">{t.role}</span>
               )}
               {isAdmin && !self && (
-                <button className="x" title="remove" onClick={() => remove(t.user_id, t.name)}>
+                <button className="x" title={`Remove ${t.name}`} aria-label={`Remove ${t.name} from the team`} onClick={() => remove(t.user_id, t.name)}>
                   ×
                 </button>
               )}

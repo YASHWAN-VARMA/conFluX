@@ -33,7 +33,9 @@ const PREVIEW_ROLES: Role[] = ["External", "Staff", "Manager"];
 
 function errorText(e: unknown): string {
   if (e instanceof ApiError) {
-    if (e.status === 0) return "Can't reach the conFluX API. Is `make serve` running on :8000?";
+    if (e.status === 0) return "Can't reach the conFluX API. Check your connection or that the server is running, then retry.";
+    if (e.status === 401 || e.status === 403) return "You're not signed in or your role can't do that. Sign in again.";
+    if (e.status >= 500) return "The server hit an error. Retry in a moment.";
     if (e.status === 422) return "That question wasn't valid. Check the text and the date.";
     return e.message;
   }
@@ -70,22 +72,39 @@ export default function AppShell({
   // admin-only: look at the answer another role would get. Server-enforced.
   const [preview, setPreview] = useState<Role | "">("");
 
+  const [loadError, setLoadError] = useState<string | null>(null);
+
   const refreshData = useCallback(async () => {
-    try {
-      const [p, h] = await Promise.all([getProjects(), getHealth()]);
-      setProjects(p.projects);
-      setHealth(h);
-    } catch {
-      setError("Can't reach the conFluX API. Is `make serve` running on :8000?");
-    } finally {
-      setProjectsLoaded(true);
+    const pv = isAdmin && preview ? preview : null;
+    setLoadError(null);
+    // Retry transient failures quietly before showing anything: a tunnel or a
+    // cold start often needs a second try, and one blip should not blank a demo.
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const [p, h] = await Promise.all([getProjects(pv), getHealth(pv)]);
+        setProjects(p.projects);
+        setHealth(h);
+        setProjectsLoaded(true);
+        return;
+      } catch (e) {
+        if (e instanceof ApiError && e.status !== 0 && e.status < 500) {
+          setLoadError(errorText(e));
+          break;
+        }
+        if (attempt === 2) setLoadError(errorText(e));
+        else await new Promise((r) => setTimeout(r, 600 * (attempt + 1)));
+      }
     }
-  }, []);
+    setProjectsLoaded(true);
+  }, [isAdmin, preview]);
 
   useEffect(() => {
     void refreshData();
-    getSuggestions().then((r) => setGroups(r.groups)).catch(() => {});
   }, [refreshData]);
+
+  useEffect(() => {
+    getSuggestions().then((r) => setGroups(r.groups)).catch(() => {});
+  }, []);
 
   // The as-of date is a property of the workspace, not of the demo corpus. A
   // workbook whose records start in October has nothing to say as of an August
@@ -275,7 +294,7 @@ export default function AppShell({
             )}
 
             <div className="q-meta">
-              <span className="chip"><b>Corpus</b> {health?.records ?? "—"} records</span>
+              <span className="chip"><b>Readable</b> {health?.records ?? "—"} records</span>
               <span className="chip"><b>Claims</b> {health?.claims ?? "—"}</span>
               <span className="chip"><b>Workspace</b> {health?.company ?? "—"}</span>
             </div>
@@ -292,6 +311,7 @@ export default function AppShell({
         {view === "projects" && (
           <ProjectsView
             projects={projects} loaded={projectsLoaded}
+            error={loadError} onRetry={() => void refreshData()}
             onPick={pickProject}
             onTimeline={(p) => { setTimelineProject(p.project_id); setView("timeline"); }}
           />
@@ -314,7 +334,7 @@ export default function AppShell({
         )}
 
         {view === "history" && (
-          <SearchHistory onReplay={(q) => { setQuestion(q); void run(q, asOf); }} />
+          <SearchHistory preview={isAdmin && preview ? preview : null} onReplay={(q) => { setQuestion(q); void run(q, asOf); }} />
         )}
 
         {view === "guard" && <DraftGuard asOf={effectiveAsOf} />}
@@ -361,6 +381,7 @@ function HomeView({ onOpen }: { onOpen: () => void }) {
       <button type="button" className="home-orb" onClick={go} aria-label="Open search">
         <AnimatedSearchIcon size={56} collapsed={collapsed} />
       </button>
+      <p className={`home-hint${collapsed ? " gone" : ""}`}>Click the search icon to open conFluX</p>
     </div>
   );
 }

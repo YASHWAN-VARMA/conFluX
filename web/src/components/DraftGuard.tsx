@@ -1,3 +1,4 @@
+import { asOfLabel } from "../lib/format";
 import { useState } from "react";
 import { ApiError, ask } from "../api";
 import type { Answer } from "../types";
@@ -33,7 +34,7 @@ export default function DraftGuard({ asOf }: { asOf: string }) {
       <h2>Draft Guard</h2>
       <p className="lede">
         Paste a sentence you are about to write or publish. conFluX checks it against the
-        approved record, as of {asOf}. Name the project and the attribute — for
+        approved record, as of {asOfLabel(asOf)}. Name the project and the attribute — for
         example &ldquo;the release window for Atlas checkout is Friday 18:00&rdquo;.
       </p>
       <textarea

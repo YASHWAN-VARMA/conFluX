@@ -2,10 +2,12 @@ import type { Project } from "../types";
 import { shortId } from "../lib/format";
 
 export default function ProjectsView({
-  projects, loaded, onPick, onTimeline,
+  projects, loaded, error, onRetry, onPick, onTimeline,
 }: {
   projects: Project[];
   loaded: boolean;
+  error?: string | null;
+  onRetry?: () => void;
   onPick: (p: Project) => void;
   onTimeline: (p: Project) => void;
 }) {
@@ -18,13 +20,24 @@ export default function ProjectsView({
         server, so a project you may not see is simply not in this list.
       </p>
       {!loaded && <div className="skeleton"><div /><div /></div>}
-      {loaded && projects.length === 0 && <p className="empty">No projects were returned.</p>}
+      {loaded && error && (
+        <div className="banner error" role="alert">
+          <span>{error}</span>
+          {onRetry && <button type="button" className="ghost-btn sm" onClick={onRetry}>Retry</button>}
+        </div>
+      )}
+      {loaded && !error && projects.length === 0 && (
+        <p className="empty">
+          No projects are available to your role in this workspace. A workspace with no
+          uploaded workbook is empty until an admin or manager uploads one.
+        </p>
+      )}
       <ul className="cards">
         {projects.map((p) => (
           <li key={p.project_id} className="mini-card">
             <div className="evidence-head">
               <span className="rid" title={p.project_id}>{shortId(p.project_id)}</span>
-              <span className="kind">{p.records} records</span>
+              <span className="kind">{p.records} records you can read</span>
             </div>
             <h4>{p.project_name}</h4>
             <div className="row">

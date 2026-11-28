@@ -258,8 +258,6 @@ def _preflight(con, intent, role, question) -> Answer:
         warnings.append(f"a rejected alternative ({rejected[0]['value']}) is still in circulation")
     if drafts:
         warnings.append(f"a draft proposes {drafts[0]['value']}")
-    if base.withheld:
-        warnings.append(f"{base.withheld.get('records')} related record(s) are above your access level")
 
     ans = Answer(verdict=Verdict.ANSWER, question=question, project_id=intent.project_id,
                  attribute=base.attribute, value=base.value, previous_value=base.previous_value,
@@ -387,15 +385,16 @@ def _dossier(con, intent, role, question) -> Answer:
     base.items = [{"record_id": r["record_id"], "value": r["value"], "status": r["status"]}
                   for r in pending]
     name = _project_name(con, intent.project_id)
-    total = con.execute("SELECT count(*) FROM record WHERE project_id=?",
-                        (intent.project_id,)).fetchone()[0]
+    from .retrieve import allowed_levels
+    _lv = sorted(allowed_levels(con, _company(intent), role))
+    visible_total = con.execute(
+        "SELECT count(*) FROM record WHERE project_id=? AND visibility IN (%s)"
+        % ",".join("?" * len(_lv)), (intent.project_id, *_lv)).fetchone()[0] if _lv else 0
     if head:
         base.text = (f"{name}: the approved {head['attribute']} is {head['value']} "
                      f"({head['record_id']}, {head['ts'][:10]}). "
                      f"{len(base.timeline)} records on this decision, {len(pending)} not approved, "
-                     f"{total} records for the project in total."
-                     + (f" {base.withheld.get('records')} withheld for your role."
-                        if base.withheld else ""))
+                     f"{visible_total} records you can read for this project.")
     base.intent["kind"] = "dossier"
     base.confidence = 0.95
     return base
@@ -411,7 +410,8 @@ def _refuse_or_missing(con, intent, role, question) -> Answer:
         "SELECT count(*) FROM record WHERE project_id=? AND visibility IN (%s)"
         % ",".join("?" * len(allowed)), (intent.project_id, *allowed)).fetchone()[0] \
         if allowed else 0
-    if total and not visible:
+    if intent.project_id and not visible:
+        # nothing readable and nothing there read the same: one public refusal
         return _empty(question, intent, role, REFUSAL, Verdict.REFUSE)
     ans = _empty(question, intent, role,
                  "I don't have accessible evidence to answer that.")
@@ -445,7 +445,9 @@ def answer_question(con: sqlite3.Connection, question: str, role: str,
     retrieval, and let the model write the answer from the records it was shown.
     """
     intent = parse(con, question, as_of, company_id)
-    if project_id:
+    if project_id and con.execute(
+            "SELECT 1 FROM project WHERE project_id=? AND company_id=?",
+            (project_id, company_id)).fetchone():
         intent.project_id = project_id
     if attribute:
         intent.attribute = attribute
@@ -580,7 +582,7 @@ def project_detail(con: sqlite3.Connection, project_id: str, role: str,
     levels = sorted(allowed_levels(con, company_id, role))
     if not levels:
         return {"ok": True, "project": dict(row), "records": [], "claims": [],
-                "timeline": [], "hidden": True}
+                "timeline": []}
 
     marks = ",".join("?" for _ in levels)
     records = [dict(r) for r in con.execute(
@@ -605,13 +607,8 @@ def project_detail(con: sqlite3.Connection, project_id: str, role: str,
          for c in claims if c["status"] != "Chatter"),
         key=lambda x: x["at"])
 
-    withheld = con.execute(
-        f"""SELECT count(*) FROM record
-            WHERE project_id=? AND company_id=? AND visibility NOT IN ({marks})""",
-        (project_id, company_id, *levels)).fetchone()[0]
-
     return {"ok": True, "project": dict(row), "records": records, "claims": claims,
-            "timeline": timeline, "withheld": withheld, "levels": levels}
+            "timeline": timeline}
 
 
 # registered here because the handler is defined below the table

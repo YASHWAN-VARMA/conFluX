@@ -71,7 +71,9 @@ def resolve(con: sqlite3.Connection, question: str, role: str,
             as_of: str | None = None, project_id: str | None = None,
             attribute: str | None = None, company_id: str = "demo") -> Answer:
     intent = parse_intent(con, question, as_of, company_id)
-    if project_id:
+    if project_id and con.execute(
+            "SELECT 1 FROM project WHERE project_id=? AND company_id=?",
+            (project_id, company_id)).fetchone():
         intent["project_id"] = project_id
     if attribute:
         intent["attribute"] = attribute
@@ -103,7 +105,10 @@ def resolve(con: sqlite3.Connection, question: str, role: str,
         "SELECT * FROM record WHERE project_id=? AND kind IN ('document','meeting')",
         (pid,)).fetchall()
     if not all_rows:
-        ans.text = "I have no records for that project."
+        # no records and records you may not read look identical from here
+        ans.verdict = Verdict.REFUSE
+        ans.text = REFUSAL
+        ans.confidence = 1.0
         return ans
 
     # ── 2. access gate ────────────────────────────────────────────────────

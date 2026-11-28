@@ -104,12 +104,6 @@ export default function AnswerCard({ answer }: { answer: Answer }) {
         </>
       )}
 
-      {Boolean(answer.withheld?.records) && (
-        <p className="hint">
-          {String(answer.withheld.records)} decision record(s) sit above your access level.
-          Counted for audit; not disclosed.
-        </p>
-      )}
     </article>
   );
 }

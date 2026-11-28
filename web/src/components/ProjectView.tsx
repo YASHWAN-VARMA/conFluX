@@ -68,7 +68,6 @@ export default function ProjectView({
             <span className="rid">{shortId(data?.project.project_id ?? projectId)}</span>
             {" · "}
             {data ? `${data.records.length} visible records` : "loading"}
-            {data?.withheld ? ` · ${data.withheld} above your access` : ""}
           </p>
         </div>
         <div className="row">
@@ -85,13 +84,7 @@ export default function ProjectView({
       {error && <div className="banner error" role="alert"><span>{error}</span></div>}
       {loading && !data && <div className="skeleton"><div /><div /><div /></div>}
 
-      {data?.hidden && (
-        <p className="neutral-text">
-          Nothing in this project is visible at your access level.
-        </p>
-      )}
-
-      {data && !data.hidden && (
+      {data && (
         <>
           {live && (
             <section className="panel">

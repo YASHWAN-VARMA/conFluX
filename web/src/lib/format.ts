@@ -14,6 +14,12 @@ export const EXAMPLE_QUESTIONS = [
   "Anything I should know before I act on the release window for Atlas checkout?",
 ];
 
+/** The workspace's as-of date; an unbounded one reads "Latest available". */
+export function asOfLabel(d: string | null | undefined): string {
+  if (!d || d.startsWith("9999")) return "Latest available";
+  return d;
+}
+
 export function fmtDate(iso: string | null | undefined): string {
   if (!iso) return "";
   const d = new Date(iso.length === 10 ? `${iso}T00:00:00` : iso);
