@@ -60,7 +60,6 @@ export interface Answer {
   role: string | null;
   citations: Citation[];
   rejected: Citation[];
-  withheld: Record<string, unknown>;
   confidence: number;
   text: string;
   intent: { kind?: string; parser?: string };
@@ -96,7 +95,6 @@ export interface Project {
   project_id: string;
   project_name: string;
   records: number;
-  restricted: number;
 }
 
 export interface Suggestion {
@@ -167,8 +165,6 @@ export interface ProjectDetail {
   records: ProjectRecord[];
   claims: ProjectClaim[];
   timeline: TimelinePoint[];
-  withheld?: number;
-  hidden?: boolean;
 }
 
 export interface TimelineResponse {
