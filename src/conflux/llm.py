@@ -82,7 +82,7 @@ class Client:
         if not LLM.usable:
             raise LLMUnavailable("LLM disabled or not configured (OFFLINE=1?)")
 
-        key = self._key(LLM.model, system, user)
+        key = self._key(LLM.attempts()[0][2], system, user)
         if key in self._cache:
             self._hits += 1
             return self._cache[key]
@@ -97,9 +97,9 @@ class Client:
         from openai import OpenAI
 
         last_error: Exception | None = None
-        for model in (LLM.model, *LLM.fallbacks):
+        for base_url, api_key, model in LLM.attempts():
             try:
-                client = OpenAI(base_url=LLM.base_url, api_key=LLM.api_key,
+                client = OpenAI(base_url=base_url, api_key=api_key,
                                 timeout=LLM.timeout, max_retries=0)
                 self._calls += 1
                 resp = client.chat.completions.create(
@@ -121,7 +121,7 @@ class Client:
                 state["tokens_out"] += tout
                 _save_spend(state)
                 return value
-            except Exception as exc:               # noqa: BLE001 - try the next model
+            except Exception as exc:               # noqa: BLE001 - try the next model / provider
                 last_error = exc
                 continue
         raise LLMUnavailable(f"all models failed: {last_error}") from last_error
@@ -130,7 +130,7 @@ class Client:
     def stats(self) -> dict:
         return {"calls": self._calls, "cache_hits": self._hits,
                 "cached_entries": len(self._cache),
-                "model": LLM.model if LLM.usable else "(offline)",
+                "model": LLM.attempts()[0][2] if LLM.usable else "(offline)",
                 "key": LLM.masked_key()}
 
 
