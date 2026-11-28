@@ -1,5 +1,5 @@
 import type { Answer } from "../types";
-import { fmtDate, isUnavailable, shortId } from "../lib/format";
+import { fmtDate, isUnavailable, LATEST_AS_OF, shortId } from "../lib/format";
 import AnswerCard from "./AnswerCard";
 import DecisionTimeline from "./DecisionTimeline";
 import EvidenceList from "./EvidenceList";
@@ -17,6 +17,7 @@ export default function SearchResults({
 }) {
   const unavailable = answer ? isUnavailable(answer) : false;
   const status = busy ? "Resolving" : error ? "Failed" : answer ? "Complete" : "Idle";
+  const date = answer?.as_of ?? asOf;
 
   return (
     <div className="results">
@@ -24,7 +25,8 @@ export default function SearchResults({
         <h2>{answer?.question ?? question}</h2>
         <div className="q-meta">
           <span className="chip"><b>Role</b> {answer?.role ?? "—"}</span>
-          <span className="chip"><b>As of</b> {fmtDate(answer?.as_of ?? asOf)}</span>
+          <span className="chip"><b>As of</b> {date && date.slice(0, 10) !== LATEST_AS_OF
+            ? fmtDate(date) : "Latest available"}</span>
           <span className={`chip status-${status.toLowerCase()}`}><b>Status</b> {status}</span>
           {answer && !unavailable && (
             <span className="chip"><b>Citations</b> {answer.citations.length}</span>
