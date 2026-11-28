@@ -8,7 +8,7 @@ cd conFluX
 make setup            # venv + dependencies, creates .env
 # put the Gemini key in .env  (ask the integration lead; never commit it)
 make ingest           # workbook -> data/corpus.db
-make test             # 47 tests
+make test
 make bench            # 14/14
 make serve            # http://127.0.0.1:8000/ui/
 ```
