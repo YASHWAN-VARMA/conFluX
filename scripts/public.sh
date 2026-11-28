@@ -38,5 +38,10 @@ if ! ngrok config check >/dev/null 2>&1; then
 fi
 
 echo "→ tunnel"
-echo "  (the URL below is permanent — it survives restarts)"
+echo "  permanent URL: https://amuser-eggbeater-evident.ngrok-free.dev"
+echo "  (keep this terminal open; Ctrl-C stops the tunnel)"
+if command -v caffeinate >/dev/null 2>&1; then
+  # stop the laptop sleeping on us mid-demo
+  exec caffeinate -s ngrok http "$PORT" --log=stdout --log-level=warn
+fi
 exec ngrok http "$PORT" --log=stdout --log-level=warn

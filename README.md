@@ -176,7 +176,11 @@ ngrok config add-authtoken <TOKEN>   # once — free account, no card, no domain
 make public
 ```
 
-That prints a permanent `https://<name>.ngrok-free.app` URL. It survives restarts.
+That prints a permanent URL — ours is
+**https://amuser-eggbeater-evident.ngrok-free.dev** — which survives restarts and
+reboots of the tunnel. The free plan shows a one-time "Visit Site" interstitial on
+the first browser visit; the app's own API calls carry the opt-out header, so
+nothing breaks after that click.
 A serverless host (Vercel, Netlify) cannot run this app: SQLite needs a disk, and
 serverless filesystems are read-only and ephemeral — every upload would vanish.
 See [docs/WORKFLOW.md](docs/WORKFLOW.md) for the caveats.

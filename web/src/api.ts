@@ -10,6 +10,10 @@ async function json<T>(path: string, init?: RequestInit): Promise<T> {
   if (init?.body && !(init.body instanceof FormData) && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
+  // Stable public demos are tunnelled through ngrok, whose free plan serves a
+  // browser-warning interstitial to requests that do not opt out. Same-origin,
+  // so this adds no CORS preflight.
+  headers.set("ngrok-skip-browser-warning", "1");
   const res = await fetch(`${BASE}${path}`, { credentials: "include", ...init, headers });
   if (!res.ok) {
     let detail = `${res.status} ${res.statusText}`;
