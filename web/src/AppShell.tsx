@@ -160,12 +160,6 @@ export default function AppShell({
     Boolean(initialQuery.get("q") || initialQuery.get("view")),
   );
 
-  // The orb is the demo's front door. Somebody with a session already has a
-  // workspace — dropping them on a blank icon screen hides it.
-  useEffect(() => {
-    if (signedIn) setEntered(true);
-  }, [signedIn]);
-
   const submit = () => {
     if (question.trim().length >= 4) void run(question, effectiveAsOf);
   };
