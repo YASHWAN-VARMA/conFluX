@@ -15,7 +15,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from fastapi import Cookie, FastAPI, File, HTTPException, Request, Response, UploadFile
+from fastapi import Cookie, FastAPI, File, HTTPException, Query, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
@@ -27,6 +27,7 @@ from .config import DB_PATH, LLM, ROOT
 from .ingest import connect
 from . import pipeline
 from .nlu import narrate
+from .retrieve import search as retrieve_search
 from .samples import GROUPS
 
 app = FastAPI(
@@ -235,6 +236,26 @@ def ask(req: AskRequest, conflux_session: str | None = Cookie(default=None)) -> 
 
 
 # ─────────────────────────────────────────────────────────── read routes
+
+@app.get("/search")
+def search_records(q: str = Query(min_length=2, max_length=300),
+                   role: str = Query("Staff", pattern="^(External|Staff|Manager)$"),
+                   as_of: str | None = None, project_id: str | None = None,
+                   k: int = Query(8, ge=1, le=20), conflux_session: str | None = Cookie(default=None)) -> dict:
+    """Related records for a question: lexical retrieval over what the caller may
+    read. Context only; the answer still comes from POST /ask."""
+    who = _principal(conflux_session, role)
+    con = connect()
+    if project_id and who["auth"] == "session":
+        owned = con.execute(
+            "SELECT 1 FROM project WHERE project_id=? AND company_id=?",
+            (project_id, who["company_id"])).fetchone()
+        if not owned:
+            raise HTTPException(403, "that project belongs to another workspace")
+    hits = retrieve_search(con, q, who["role"], company_id=who["company_id"],
+                           as_of=as_of, project_id=project_id, k=k)
+    return {"query": q, "role": who["role"], "count": len(hits), "hits": hits}
+
 @app.get("/health")
 def health(conflux_session: str | None = Cookie(default=None)) -> dict:
     who = _principal(conflux_session, None)
