@@ -15,8 +15,10 @@ export const EXAMPLE_QUESTIONS = [
 ];
 
 /** The workspace's as-of date; an unbounded one reads "Latest available". */
+export const LATEST_AS_OF = "9999-12-31";
+
 export function asOfLabel(d: string | null | undefined): string {
-  if (!d || d.startsWith("9999")) return "Latest available";
+  if (!d || d.slice(0, 10) === LATEST_AS_OF) return "Latest available";
   return d;
 }
 
