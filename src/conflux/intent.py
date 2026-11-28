@@ -124,6 +124,9 @@ def _tokens(text: str) -> list[str]:
 STATUS_AFTER_NEGATION = {
     "approved", "unapproved", "decided", "available", "recorded", "found",
     "sure", "yet", "only", "the", "a", "an", "in", "on", "at", "for", "to",
+    # rhetorical: "do not forget that X" affirms X, it does not exclude it
+    "forget", "ignore", "overlook", "underestimate", "miss", "doubt",
+    "question", "worry", "be",
 }
 
 
@@ -277,7 +280,8 @@ def _claimed_value(question: str, attribute: str | None) -> str | None:
     """
     q = question.strip().rstrip("?.")
     if attribute:
-        m = re.search(rf"{re.escape(attribute)}\b[^.]*?\b(?:is|should be|=)\s+(.{{2,60}}?)$",
+        m = re.search(rf"{re.escape(attribute)}\b[^.]*?\b(?:is|was|were|should be|"
+                      rf"remains|stays|is now|=)\s+(.{{2,120}}?)(?:$|[.;])",
                       q, re.I)
         if m:
             return m.group(1).strip(" .")

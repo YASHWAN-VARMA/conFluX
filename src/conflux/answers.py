@@ -276,6 +276,115 @@ def _preflight(con, intent, role, question) -> Answer:
     return ans
 
 
+# ── comparing a sentence to the record ──────────────────────────────────────
+# Draft Guard has to read meaning, not keywords. "is not Tuesday 10:00" denies
+# the record; "Tuesday 10:00, not Friday 18:00" affirms it; "Tuesday 10:00 or
+# Friday 18:00" does neither. All three contain the approved value, so substring
+# matching gets every one of them wrong.
+_NEGATION = re.compile(
+    r"\b(?:not|never|isn'?t|wasn'?t|aren'?t|weren'?t|won'?t|can'?t|cannot|"
+    r"no\s+longer|instead\s+of|rather\s+than|except|other\s+than|"
+    r"excluding|replaced\s+by|superseded\s+by|contrary\s+to)\b", re.I)
+
+# a negation followed by one of these is rhetorical: "do not forget that X"
+_NAG_VERBS = re.compile(
+    r"\b(?:forget|ignore|overlook|underestimate|miss|doubt|question|"
+    r"be\s+surprised|worry)\b", re.I)
+
+_JUDGED_WRONG = re.compile(
+    r"\b(?:wrong|incorrect|inaccurate|untrue|false|outdated|out\s+of\s+date|"
+    r"stale|obsolete|deprecated|invalid|not\s+correct|not\s+right|"
+    r"no\s+longer\s+valid|not\s+valid)\b", re.I)
+
+_HEDGE = re.compile(
+    r"\b(?:maybe|perhaps|possibly|probably|presumably|i\s+think|i\s+believe|"
+    r"not\s+sure|unsure|roughly|approximately|around|circa|or\s+something|"
+    r"might\s+be|could\s+be)\b", re.I)
+
+# ", not Friday 18:00" / " and not X" / " rather than X" denies *another* value
+_DENIAL_TAIL = re.compile(
+    r"\s*(?:,|;|\band\b|\bbut\b)?\s*"
+    r"(?:not|never|rather\s+than|instead\s+of|except|other\s+than)\b.*$", re.I)
+
+_CONNECTIVE = re.compile(r"\b(?:is|are|was|were|be|been|being|the|a|an|now|"
+                         r"still|going\s+to\s+be|it|that|this|of|for)\b|[\s,;:—-]",
+                         re.I)
+
+
+def _norm(s: str) -> str:
+    return " ".join((s or "").lower().split()).strip(" .;")
+
+
+def _value_span(sentence: str, value: str) -> tuple[int, int] | None:
+    """Where the approved value sits in the sentence, last occurrence first."""
+    v = _norm(value)
+    if not v:
+        return None
+    idx = sentence.lower().rfind(v)
+    if idx == -1:
+        return None
+    return idx, idx + len(v)
+
+
+def _negation_targets_value(sentence: str, span: tuple[int, int]) -> bool:
+    """True when the negation in the sentence is aimed at this value.
+
+    Only the *last* negation before the value counts, and only if nothing but
+    connectives sits between them. That is what separates "is not Tuesday 10:00"
+    from "not Friday 18:00, it is Tuesday 10:00".
+    """
+    start = span[0]
+    window = sentence[max(0, start - 60):start]
+    negs = list(_NEGATION.finditer(window))
+    if not negs:
+        return False
+    last = negs[-1]
+    between = window[last.end():]
+    if _NAG_VERBS.search(between):
+        return False                       # "do not forget ..."
+    residue = _CONNECTIVE.sub("", between).strip()
+    return residue == ""
+
+
+def compare_statement(sentence: str, claimed: str, approved: str) -> tuple[str, str]:
+    """(result, why) where result is agrees | contradicts | ambiguous | unknown."""
+    c, a = _norm(claimed), _norm(approved)
+    if not c:
+        return "unknown", ""
+    if not a:
+        return "unknown", ""
+
+    span = _value_span(sentence, approved)
+
+    # 1. a negation aimed at the approved value beats everything else: "is not
+    #    Tuesday 10:00, it is Friday 18:00" both denies and asserts another value
+    if span and _negation_targets_value(sentence, span):
+        return "contradicts", "negates"
+
+    # 2. a trailing denial names something else and is not a second candidate:
+    #    "Tuesday 10:00, not Friday 18:00" affirms Tuesday
+    core = _DENIAL_TAIL.sub("", claimed).strip(" ,;.")
+
+    # 3. more than one candidate value, or a hedge: neither can be confirmed
+    if re.search(r"\bor\b|\band\b|/", core, re.I) or _HEDGE.search(sentence):
+        return "ambiguous", "multiple values"
+    if re.search(r",\s*\S", core) and len(core.split(",")) > 1:
+        parts = [x.strip() for x in core.split(",") if x.strip()]
+        if len(parts) > 1 and all(any(ch.isdigit() for ch in x) for x in parts):
+            return "ambiguous", "multiple values"
+
+    # 4. the record is called wrong where it stands
+    if span:
+        after = sentence.lower()[span[1]:span[1] + 40]
+        before = sentence.lower()[max(0, span[0] - 40):span[0]]
+        if _JUDGED_WRONG.search(after) or _JUDGED_WRONG.search(before):
+            return "contradicts", "judged"
+
+    if _norm(core) == a or a in _norm(core):
+        return "agrees", ""
+    return "contradicts", "different value"
+
+
 def _check(con, intent, role, question) -> Answer:
     """The draft guard: someone is about to write a statement into a document."""
     if not intent.project_id or not intent.attribute:
@@ -304,38 +413,36 @@ def _check(con, intent, role, question) -> Answer:
         ans.check["result"] = "no_value_found"
         return ans
 
-    norm = lambda s: " ".join(s.lower().split()).strip(" .;")
-    # Meaning, not keywords: a sentence that contains the approved value can still
-    # deny it ("is not Tuesday 10:00") or leave it open ("Tuesday 10:00 or Friday 18:00").
-    sentence = question.lower()
-    neg = re.search(r"\b(?:not|never|no longer|isn't|wasn't|won't|aren't|cannot|can't"
-                    r"|instead of|rather than|except|other than)\b|n't\b", sentence)
-    either = re.search(r"\b(?:or|and/or|either|maybe|perhaps|possibly|whichever)\b|/", claimed.lower())
-    if neg and norm(base.value) in norm(sentence):
-        ans.text = (f"That contradicts the record. The sentence denies the approved value: the "
-                    f"approved {intent.attribute} for {name} is {base.value} "
-                    f"({ans.check['record_id']}).")
-        ans.check["result"] = "contradicts"
-        ans.check["why"] = "negates the approved value"
-        ans.confidence = 1.0
-        return ans
-    if either:
+    result, why = compare_statement(question, claimed, base.value)
+    ans.check["result"] = result
+    if why:
+        ans.check["why"] = why
+
+    if result == "ambiguous":
         ans.text = (f"That names more than one possible value, so I can't confirm it. "
                     f"The approved {intent.attribute} for {name} is {base.value} "
                     f"({ans.check['record_id']}). Say which single value you mean.")
-        ans.check["result"] = "ambiguous"
         ans.confidence = 0.5
         return ans
-    if norm(claimed) == norm(base.value) or norm(base.value) in norm(claimed):
+
+    if result == "contradicts" and why in ("negates", "judged"):
+        what = ("denies the approved value" if why == "negates"
+                else "calls the approved value wrong")
+        ans.text = (f"That contradicts the record: the sentence {what}. "
+                    f"The approved {intent.attribute} for {name} is {base.value} "
+                    f"({ans.check['record_id']}).")
+        ans.confidence = 1.0
+        return ans
+
+    if result == "agrees":
         ans.text = (f"That matches the record: the approved {intent.attribute} for "
                     f"{name} is {base.value}.")
-        ans.check["result"] = "agrees"
         ans.confidence = 1.0
         return ans
 
     # does the claimed value appear among the rejected / stale variants?
     rows = _visible_claims(con, intent.project_id, role, intent.as_of, _company(intent))
-    hit = next((r for r in rows if norm(r["value"] or "") == norm(claimed)
+    hit = next((r for r in rows if _norm(r["value"] or "") == _norm(claimed)
                 and r["status"] != "Approved"), None)
     if hit:
         ans.text = (f"That contradicts the record. '{claimed}' is the value from "

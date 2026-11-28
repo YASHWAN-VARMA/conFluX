@@ -367,6 +367,8 @@ a { color: var(--accent); }
 .verdict.uncertain, .verdict.dispute { color: var(--warn); }
 .verdict.contradicts { color: var(--bad); }
 .verdict.unavailable { color: var(--muted); }
+.verdict.ambiguous { color: var(--warn); }
+.answer-card.ambiguous { border-left-color: var(--warn); }
 .verdict.refuse, .verdict.abstain { color: var(--muted); }
 .final-value {
   font-size: clamp(28px, 5vw, 40px); font-weight: 500; letter-spacing: -0.03em;
