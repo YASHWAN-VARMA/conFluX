@@ -12,6 +12,7 @@ export type View =
   | "guard"
   | "status"
   | "bench"
+  | "map"
   | "workspace";
 
 export interface Citation {
@@ -271,4 +272,27 @@ export interface ReviewRecord {
   suggested_attribute: string | null;
   suggested_value: string | null;
   suggested_reason: string | null;
+}
+
+export interface GraphNode {
+  id: string; project_id: string; project: string;
+  attribute: string | null; value: string | null; status: string; ts: string;
+  kind: string; title: string | null; text: string; reason: string | null;
+  replaced_value: string | null; superseded: boolean;
+}
+export interface GraphEdge { from: string; to: string; kind: string }
+export interface GraphData {
+  nodes: GraphNode[]; edges: GraphEdge[]; role: string;
+  projects: { project_id: string; project: string }[];
+}
+
+export interface TraceRecord {
+  id: string; kind: string; status: string; project_id: string; ts: string;
+  title: string | null; text: string; score: number | null;
+  stage: "cited" | "retrieved" | "set_aside"; why: string;
+}
+export interface TraceData {
+  question: string; role: string; as_of: string | null; mode: string; verdict: string;
+  value: string | null; previous_value: string | null; reason: string | null;
+  text: string; project_id: string | null; records: TraceRecord[];
 }
