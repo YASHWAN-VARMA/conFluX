@@ -7,6 +7,7 @@ export function toneOf(a: Answer): Tone {
   const r = a.check?.result;
   if (r === "agrees") return "agrees";
   if (r === "contradicts") return "contradicts";
+  if (r === "ambiguous") return "uncertain";
   if (isUnavailable(a)) return "unavailable";
   if (isDispute(a)) return "dispute";
   return a.verdict === "uncertain" ? "uncertain" : "answer";
