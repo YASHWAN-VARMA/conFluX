@@ -132,3 +132,16 @@ export interface Cost {
 /** Tenant ids are namespaced (`acme-D003`). Show the part a human reads. */
 export const shortId = (id: string): string =>
   id.replace(/^[a-z0-9]*(?:-[a-z0-9]+)*-(?=[DNTPM]\d)/, "");
+
+/** One row of GET /search: related context, never the answer. */
+export interface RelatedHit {
+  record_id: string;
+  kind: string;
+  project_id: string;
+  ts: string;
+  status: string;
+  title: string | null;
+  snippet: string;
+  score: number;
+  authoritative: boolean;
+}
