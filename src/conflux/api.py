@@ -721,6 +721,132 @@ def timeline(project_id: str, role: str = "Staff", as_of: str | None = None,
             "timeline": ans.timeline, "text": ans.text}
 
 
+@app.get("/graph")
+def graph(role: str = "Staff", as_of: str | None = None,
+          preview_role: str | None = Query(None, max_length=40),
+          conflux_session: str | None = Cookie(default=None)) -> dict:
+    """The decision map: claims as nodes, supersession as edges.
+
+    Read-only and built from the ledger. Only claims at the viewer's access
+    levels are nodes, and an edge or a "superseded" flag appears only when both
+    ends are visible, so the picture never hints at a record the viewer cannot
+    read.
+    """
+    from .retrieve import allowed_levels
+    who = _principal(conflux_session, role, preview_role)
+    con = connect()
+    levels = sorted(allowed_levels(con, who["company_id"], who["role"]))
+    if not levels:
+        return {"nodes": [], "edges": [], "projects": [], "role": who["role"]}
+    marks = ",".join("?" for _ in levels)
+    args: list = [who["company_id"], *levels]
+    when = ""
+    if as_of:
+        when = " AND c.ts <= ?"
+        args.append(as_of)
+    rows = con.execute(
+        f"""SELECT c.claim_id, c.record_id, c.project_id, c.attribute, c.value,
+                   c.status, c.ts, c.reason, c.replaced_value,
+                   r.kind, r.title, r.body, r.supersedes, p.project_name
+            FROM claim c
+            JOIN record r ON r.record_id = c.record_id
+                         AND r.company_id = c.company_id
+            LEFT JOIN project p ON p.project_id = c.project_id
+                               AND p.company_id = c.company_id
+            WHERE c.company_id = ? AND c.visibility IN ({marks}){when}
+            ORDER BY c.project_id, c.ts""", args).fetchall()
+    by_record = {r["record_id"]: r for r in rows}
+    edges, superseded = [], set()
+    for r in rows:
+        old = r["supersedes"]
+        if old and old in by_record:
+            edges.append({"from": old, "to": r["record_id"], "kind": "supersedes"})
+            superseded.add(old)
+    nodes = [{
+        "id": r["record_id"], "project_id": r["project_id"],
+        "project": r["project_name"] or r["project_id"],
+        "attribute": r["attribute"], "value": r["value"], "status": r["status"],
+        "ts": r["ts"], "kind": r["kind"], "title": r["title"],
+        "text": (r["body"] or "")[:800], "reason": r["reason"],
+        "replaced_value": r["replaced_value"],
+        "superseded": r["record_id"] in superseded,
+    } for r in rows]
+    projects = sorted({(n["project_id"], n["project"]) for n in nodes})
+    return {"nodes": nodes, "edges": edges, "role": who["role"],
+            "projects": [{"project_id": a, "project": b} for a, b in projects]}
+
+
+@app.get("/trace")
+def trace(question: str = Query(..., min_length=3, max_length=500),
+          role: str = "Staff", as_of: str | None = None,
+          preview_role: str | None = Query(None, max_length=40),
+          conflux_session: str | None = Cookie(default=None)) -> dict:
+    """How an answer was built: what retrieval found, what the answer cited and
+    what it set aside. Every record listed is one the viewer may read. Records
+    above their access level are removed before retrieval and are neither listed
+    nor counted, so this trace says nothing about them."""
+    from .retrieve import allowed_levels, search
+    who = _principal(conflux_session, role, preview_role)
+    con = connect()
+    ans = answer_question(con, question, who["role"], as_of=as_of,
+                          company_id=who["company_id"])
+    levels = allowed_levels(con, who["company_id"], who["role"])
+    cited = {c.record_id: c.role_in_answer for c in ans.citations}
+    set_aside = {c.record_id: c.role_in_answer for c in ans.rejected}
+    rows = []
+    if levels:
+        rows = search(con, question, who["role"], who["company_id"], as_of=as_of,
+                      project_id=ans.project_id, attribute=ans.attribute, limit=10)
+    seen = {r["record_id"]: r for r in rows}
+    extra = [i for i in {**cited, **set_aside} if i not in seen]
+    if extra and levels:
+        marks = ",".join("?" for _ in levels)
+        got = con.execute(
+            f"""SELECT r.record_id, r.kind, r.project_id, r.ts, r.status, r.title,
+                       r.body, r.supersedes, NULL AS score, NULL AS superseded_by
+                FROM record r WHERE r.company_id=? AND r.visibility IN ({marks})
+                  AND r.record_id IN ({",".join("?" for _ in extra)})""",
+            (who["company_id"], *sorted(levels), *extra)).fetchall()
+        for g in got:
+            seen[g["record_id"]] = dict(g)
+    visible_ids = set()
+    if seen and levels:
+        marks = ",".join("?" for _ in levels)
+        succ = [r["superseded_by"] for r in seen.values() if r.get("superseded_by")]
+        if succ:
+            visible_ids = {x["record_id"] for x in con.execute(
+                f"""SELECT record_id FROM record WHERE company_id=?
+                    AND visibility IN ({marks})
+                    AND record_id IN ({",".join("?" for _ in succ)})""",
+                (who["company_id"], *sorted(levels), *succ)).fetchall()}
+    out = []
+    for rid, r in seen.items():
+        sup = r.get("superseded_by") if r.get("superseded_by") in visible_ids else None
+        if rid in cited:
+            stage, why = "cited", f"Used in the answer as {cited[rid]}."
+        elif rid in set_aside:
+            stage, why = "set_aside", f"Considered and set aside ({set_aside[rid]})."
+        elif sup:
+            stage, why = "set_aside", f"Superseded by {sup}, so it is history, not current."
+        elif r["status"] in ("Draft", "Unapproved"):
+            stage, why = "set_aside", f"{r['status']}: not an approved decision."
+        elif r["status"] not in ("Approved", "Ratified", "Reference"):
+            stage, why = "set_aside", "Discussion only, not authoritative."
+        else:
+            stage, why = "retrieved", "Retrieved as supporting context."
+        out.append({"id": rid, "kind": r["kind"], "status": r["status"],
+                    "project_id": r["project_id"], "ts": r["ts"],
+                    "title": r.get("title"), "text": (r.get("body") or "")[:400],
+                    "score": r.get("score"), "stage": stage, "why": why})
+    order = {"cited": 0, "retrieved": 1, "set_aside": 2}
+    out.sort(key=lambda x: (order[x["stage"]], -(x["score"] or 0) * -1))
+    return {"question": question, "role": who["role"], "as_of": as_of,
+            "mode": ans.mode, "verdict": str(ans.verdict), "value": ans.value,
+            "previous_value": ans.previous_value, "reason": ans.reason,
+            "text": ans.text, "records": out,
+            "project_id": None if str(ans.verdict) == "refuse" else ans.project_id}
+
+
 # ─────────────────────────────────────────────────────────── static UI
 _DIST = ROOT / "web" / "dist"
 if (_DIST / "assets").exists():
