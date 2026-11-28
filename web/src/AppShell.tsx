@@ -12,6 +12,7 @@ import SearchInterface from "./components/SearchInterface";
 import SearchResults from "./components/SearchResults";
 import SystemStatus from "./components/SystemStatus";
 import TimelineView from "./components/TimelineView";
+import MapView from "./components/MapView";
 import WorkspaceView from "./components/WorkspaceView";
 import { navigate } from "./router";
 import type {
@@ -23,6 +24,7 @@ const ITEMS: [View, string][] = [
   ["search", "Search"],
   ["projects", "Projects"],
   ["timeline", "Timeline"],
+  ["map", "Map"],
   ["history", "History"],
   ["guard", "Draft Guard"],
   ["status", "Status"],
@@ -140,7 +142,7 @@ export default function AppShell({
     const d = initialQuery.get("as_of");
     const requested = initialQuery.get("view");
     if (requested && ["search", "projects", "timeline", "history",
-                      "guard", "status", "bench", "workspace"].includes(requested)) {
+                      "guard", "status", "bench", "workspace", "map"].includes(requested)) {
       setView(requested as View);
     }
     if (d) { setAsOf(d); setAsOfTouched(true); }
@@ -331,6 +333,7 @@ export default function AppShell({
           <SearchHistory preview={isAdmin && preview ? preview : null} onReplay={(q) => { setQuestion(q); void run(q, asOf); }} />
         )}
 
+        {view === "map" && <MapView asOf={effectiveAsOf} preview={isAdmin && preview ? preview : null} />}
         {view === "guard" && <DraftGuard asOf={effectiveAsOf} />}
         {view === "status" && <SystemStatus />}
         {view === "bench" && <BenchmarkView />}
