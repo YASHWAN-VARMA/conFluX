@@ -143,7 +143,7 @@ export default function AppShell({
   const routed = useRef(false);
   useEffect(() => {
     if (routed.current) return;
-    if (initialQuery.get("q")) { routed.current = true; return; }
+    if (initialQuery.get("q") || initialQuery.get("view")) { routed.current = true; return; }
     // `me` can arrive after the first render (signing in happens on another
     // page), so wait for it instead of giving up on the first pass
     if (signedIn) { setView("home"); routed.current = true; }
