@@ -462,7 +462,7 @@ def health(conflux_session: str | None = Cookie(default=None)) -> dict:
         "SELECT MIN(ts) AS first_ts, MAX(ts) AS last_ts FROM record WHERE company_id=?",
         (who["company_id"],)).fetchone()
     return {"ok": True, "records": row, "claims": claims,
-            "model": LLM.model if LLM.usable else "(offline: template mode)",
+            "model": LLM.attempts()[0][2] if LLM.usable else "(offline: template mode)",
             "company": who["company_name"], "auth": who["auth"], "db": DB_PATH.name,
             # the reader must not have to guess a date: a workspace whose records
             # start in October has nothing to say "as of" a hard-coded August day

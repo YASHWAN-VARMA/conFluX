@@ -39,13 +39,34 @@ class LLMConfig:
     model: str = field(default_factory=lambda: os.getenv("LLM_MODEL", ""))
     fallbacks: tuple[str, ...] = field(default_factory=lambda: tuple(
         m.strip() for m in os.getenv("LLM_FALLBACK_MODELS", "").split(",") if m.strip()))
+    # Optional second provider (e.g. Groq). Tried only after every primary model fails.
+    base_url2: str = field(default_factory=lambda: os.getenv("LLM2_BASE_URL", ""))
+    api_key2: str = field(default_factory=lambda: os.getenv("LLM2_API_KEY", ""))
+    model2: str = field(default_factory=lambda: os.getenv("LLM2_MODEL", ""))
     offline: bool = field(default_factory=lambda: os.getenv("OFFLINE", "0") == "1")
     timeout: float = field(default_factory=lambda: float(os.getenv("LLM_TIMEOUT", "45")))
     max_tokens: int = field(default_factory=lambda: int(os.getenv("LLM_MAX_TOKENS", "500")))
 
     @property
+    def primary_ok(self) -> bool:
+        return bool(self.base_url and self.api_key and self.model)
+
+    @property
+    def backup_ok(self) -> bool:
+        return bool(self.base_url2 and self.api_key2 and self.model2)
+
+    @property
     def usable(self) -> bool:
-        return bool(self.base_url and self.api_key and self.model and not self.offline)
+        return (self.primary_ok or self.backup_ok) and not self.offline
+
+    def attempts(self) -> list[tuple[str, str, str]]:
+        """(base_url, api_key, model) in the order they are tried."""
+        out: list[tuple[str, str, str]] = []
+        if self.primary_ok:
+            out += [(self.base_url, self.api_key, m) for m in (self.model, *self.fallbacks)]
+        if self.backup_ok:
+            out.append((self.base_url2, self.api_key2, self.model2))
+        return out
 
     def masked_key(self) -> str:
         if not self.api_key:
