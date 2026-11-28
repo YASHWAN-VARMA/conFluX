@@ -61,12 +61,15 @@ export const ask = (question: string, asOf: string, previewRole?: Role | null, n
     }),
   });
 
-export const getHealth = () => json<Health>("/health");
-export const getProjects = () => json<{ projects: Project[]; company?: string }>("/projects");
+const pv = (p?: Role | null, first = true) => (p ? `${first ? "?" : "&"}preview_role=${p}` : "");
+
+export const getHealth = (preview?: Role | null) => json<Health>(`/health${pv(preview)}`);
+export const getProjects = (preview?: Role | null) =>
+  json<{ projects: Project[]; company?: string }>(`/projects${pv(preview)}`);
 export const getSuggestions = () => json<{ groups: SuggestionGroup[] }>("/questions");
 export const getBench = () => json<BenchResult>("/bench");
-export const getLog = (limit = 30) =>
-  json<{ entries: LogEntry[] }>(`/log?limit=${limit}`);
+export const getLog = (limit = 30, preview?: Role | null) =>
+  json<{ entries: LogEntry[]; note?: string }>(`/log?limit=${limit}${pv(preview, false)}`);
 export const getCost = () => json<Cost>("/cost");
 export const getProject = (projectId: string, asOf: string) =>
   json<import("./types").ProjectDetail>(
