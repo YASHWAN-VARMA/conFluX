@@ -103,12 +103,18 @@ def create_user(con: sqlite3.Connection, company_id: str, email: str, name: str,
         raise ValueError("an account with that email already exists")
 
     user_id = f"u_{uuid.uuid4().hex[:10]}"
-    con.execute(
-        """INSERT INTO app_user (user_id, company_id, email, name, password_hash,
-                                 role, created_at) VALUES (?,?,?,?,?,?,?)""",
-        (user_id, company_id, email, name.strip(), hash_password(password), role,
-         datetime.now().replace(microsecond=0).isoformat()))
-    con.commit()
+    try:
+        con.execute(
+            """INSERT INTO app_user (user_id, company_id, email, name, password_hash,
+                                     role, created_at) VALUES (?,?,?,?,?,?,?)""",
+            (user_id, company_id, email, name.strip(), hash_password(password), role,
+             datetime.now().replace(microsecond=0).isoformat()))
+        con.commit()
+    except sqlite3.IntegrityError as exc:
+        # two signups can pass the check above at the same time; the database is
+        # the authority, and losing that race means "already exists", not a 500
+        con.rollback()
+        raise ValueError("an account with that email already exists") from exc
     return {"user_id": user_id, "company_id": company_id, "email": email,
             "name": name.strip(), "role": role}
 

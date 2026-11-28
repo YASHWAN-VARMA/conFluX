@@ -658,8 +658,18 @@ def add_tenant(con: sqlite3.Connection, company_id: str, name: str, slug: str) -
 def connect(path: Path = DB_PATH) -> sqlite3.Connection:
     if not path.exists():
         raise SystemExit(f"No database at {path}.\n  Run: python -m conflux ingest")
-    con = sqlite3.connect(path)
+    # timeout: wait for a writer instead of failing immediately
+    con = sqlite3.connect(path, timeout=10.0)
     con.row_factory = sqlite3.Row
+    # WAL lets readers run while one writer holds the database; without it every
+    # concurrent request that writes (signup, query log) can hit "database is
+    # locked". busy_timeout covers the remaining writer-writer case.
+    try:
+        con.execute("PRAGMA journal_mode=WAL")
+        con.execute("PRAGMA busy_timeout=10000")
+        con.execute("PRAGMA synchronous=NORMAL")
+    except sqlite3.OperationalError:
+        pass
     try:
         built = con.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()
     except sqlite3.OperationalError:

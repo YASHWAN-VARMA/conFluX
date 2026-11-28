@@ -13,12 +13,13 @@ The UI is same-origin (served at `/ui`), so cookies work without CORS gymnastics
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 from fastapi import (Cookie, FastAPI, File, HTTPException, Query,
                      Request, Response, UploadFile)
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from . import auth, mail
 from . import bench as bench_mod
@@ -120,6 +121,9 @@ def _visible_projects(con, company_id: str, role: str) -> list[dict]:
 
 
 # ─────────────────────────────────────────────────────────── models
+_DATE_OK = re.compile(r"^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2})?)?(Z|[+-]\d{2}:?\d{2})?$")
+
+
 class AskRequest(BaseModel):
     question: str = Field(min_length=3, max_length=500)
     # free-form: the tenant's access matrix decides which roles exist, so a
@@ -129,6 +133,14 @@ class AskRequest(BaseModel):
     project_id: str | None = None
     attribute: str | None = None
     narrate: bool = False
+
+    @field_validator("as_of")
+    @classmethod
+    def _check_date(cls, v: str | None) -> str | None:
+        """A date we cannot parse is a client error, not a silent 'as of now'."""
+        if v and not _DATE_OK.match(v.strip()):
+            raise ValueError("as_of must look like 2026-08-12 or 2026-08-12T09:00:00")
+        return v
     # honoured only for an admin session; ignored for everyone else
     preview_role: str | None = Field(default=None, max_length=40)
 
@@ -491,6 +503,10 @@ def ask(req: AskRequest, conflux_session: str | None = Cookie(default=None)) -> 
     who = _principal(conflux_session, req.role, req.preview_role)
     con = connect()
 
+    # An id from another workspace (or none at all) is a 404. An id inside your
+    # own workspace that you cannot read falls through to the resolver and comes
+    # back as the same refusal as "nothing recorded" — see
+    # tests/test_access_matrix.py, which pins this contract.
     _scoped_project(con, who, req.project_id)
 
     try:
@@ -505,7 +521,10 @@ def ask(req: AskRequest, conflux_session: str | None = Cookie(default=None)) -> 
         if polished:
             answer.text = polished
 
-    log_query(con, answer, company_id=who["company_id"], user_id=who["user_id"])
+    try:
+        log_query(con, answer, company_id=who["company_id"], user_id=who["user_id"])
+    except Exception:                                  # noqa: BLE001
+        pass          # the query log is telemetry: it must never fail an answer
     payload = answer.public_dict()        # no withheld counts, no visibility classes
     payload["principal"] = {"auth": who["auth"], "role": who["role"],
                             "company": who["company_name"],
