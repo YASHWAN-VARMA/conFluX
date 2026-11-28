@@ -780,3 +780,5 @@ tr:last-child td { border-bottom: 0; }
 .home-orb .search-icon { width: 56px; height: 56px; }
 .home-hint { margin: 46px 0 0; font-size: 13px; color: var(--muted); letter-spacing: .04em; transition: opacity .3s; }
 .home-hint.gone { opacity: 0; }
+
+.banner.error { display: flex; align-items: center; gap: 12px; justify-content: space-between; }
