@@ -1,4 +1,4 @@
-import type { Answer, Cost, Me, Project, Role, SuggestionGroup, UploadResult, UploadRow } from "./types";
+import type { Answer, Cost, Me, Project, RelatedHit, Role, SuggestionGroup, UploadResult, UploadRow } from "./types";
 
 // Same-origin by default: the bundle is served by the API itself at /ui,
 // and the Vite dev server proxies the same paths to :8000.
@@ -78,3 +78,9 @@ export async function uploadWorkbook(file: File): Promise<UploadResult> {
 
 export const getUploads = () => json<{ uploads: UploadRow[] }>("/uploads");
 export const getCost = () => json<Cost>("/cost");
+
+/** Related records for a question (lexical retrieval over what this viewer may read). */
+export const searchRecords = (q: string, role: Role, asOf: string, k = 8) =>
+  json<{ hits: RelatedHit[] }>(
+    `/search?q=${encodeURIComponent(q)}&role=${role}&as_of=${encodeURIComponent(asOf)}&k=${k}`,
+  );
