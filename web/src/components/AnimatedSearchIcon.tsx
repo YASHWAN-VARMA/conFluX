@@ -18,8 +18,8 @@ export default function AnimatedSearchIcon({
   // the big home icon gets several rings that spread across the screen
   const RINGS: [number, number][] = [];
   if (big) {
-    // tightly packed: a ring every 20px, a dot every ~10px, out past the screen edge
-    for (let r = R; r <= 720; r += 20) RINGS.push([r, Math.round((2 * Math.PI * r) / 10)]);
+    // 13 clean rings: clear space around the icon, then a ring every 46px, a dot every ~12px
+    for (let r = 120; r <= 700; r += 46) RINGS.push([r, Math.round((2 * Math.PI * r) / 12)]);
   } else RINGS.push([R, 30]);
   const RMAX = RINGS[RINGS.length - 1][0] + 6;
   const BOX = Math.ceil((RMAX + REACH) * 2);   // canvas side, px; the ring sits in the middle
@@ -39,20 +39,32 @@ export default function AnimatedSearchIcon({
     canvas.height = BOX * d;
     ctx.setTransform(d, 0, 0, d, 0, 0);
 
+    const rnd = (n: number) => { const v = Math.sin(n * 12.9898) * 43758.5453; return v - Math.floor(v); };
     const dots: Dot[] = RINGS.flatMap(([rad, n], ri) =>
       Array.from({ length: n }, (_, i) => {
         const a = (i / n) * Math.PI * 2 + ri * 0.37;
-        const j = ((i * 7 + ri * 3) % 5) * 1.6;
+        // small soft scatter around each ring; wider toward the edge, like a loose band of stars
+        const j = big ? (rnd(i * 7 + ri * 131) - 0.5) * (6 + ri * 1.4) : ((i * 7 + ri * 3) % 5) * 1.6;
         const hx = BOX / 2 + Math.cos(a) * (rad + j);
         const hy = BOX / 2 + Math.sin(a) * (rad + j);
-        const fade = big ? Math.max(0.35, 1 - ri * 0.02) : 1;
+        const k = big ? ri / (RINGS.length - 1) : 0;   // 0 at the inner ring, 1 at the edge
         return {
           a, hx, hy, x: hx, y: hy, vx: 0, vy: 0,
-          r: big ? 0.7 + (i % 4) * 0.2 : 0.8 + (i % 4) * 0.22,
-          o: (0.45 + (i % 5) * 0.11) * fade,
+          r: big ? (1.45 - 0.75 * k) * (0.75 + rnd(i + ri * 57) * 0.5) : 0.8 + (i % 4) * 0.22,
+          o: big ? (0.95 - 0.6 * k) * (0.6 + rnd(i * 3 + ri) * 0.4) : 0.45 + (i % 5) * 0.11,
         };
       }),
     );
+    if (big) {
+      // a few loose ambient stars in the gaps, like the original starfield
+      for (let i = 0; i < 110; i++) {
+        const a = rnd(i * 5 + 1) * Math.PI * 2;
+        const rad = 150 + rnd(i * 11 + 3) * 540;
+        const hx = BOX / 2 + Math.cos(a) * rad;
+        const hy = BOX / 2 + Math.sin(a) * rad;
+        dots.push({ a, hx, hy, x: hx, y: hy, vx: 0, vy: 0, r: 0.5 + rnd(i + 9) * 0.6, o: 0.18 + rnd(i + 4) * 0.25 });
+      }
+    }
 
     const mouse = { x: -9999, y: -9999 };
     let fade = 1;
