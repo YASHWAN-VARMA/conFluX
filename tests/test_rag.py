@@ -42,8 +42,11 @@ def test_invented_citations_are_dropped(con):
 def test_model_failure_falls_back_to_evidence(con, monkeypatch):
     # generate() uses the shared client, so that is what must be replaced
     monkeypatch.setattr(rag, "CLIENT", FakeClient(boom=True))
-    ans = answer_question(con, "what do the meetings say about customer acceptance",
-                          "Manager")
+    # anchor the project: an unanchored question is now asked back before any
+    # model call (see test_source_questions), which is a different path
+    ans = answer_question(
+        con, "what do the meetings say about customer acceptance for Atlas checkout",
+        "Manager")
     assert ans.mode in ("extractive", "ledger")
     if ans.mode == "extractive":
         assert ans.citations, "must still show sources when the model is down"

@@ -49,3 +49,25 @@ def test_the_named_source_reaches_the_context(con):
         "Manager")
     assert got.verdict == "answer"
     assert "Friday 18:00" in got.text
+
+
+def test_an_unanchored_question_does_not_answer_about_a_random_project(con):
+    """No project named + evidence from several projects → ask, don't guess.
+
+    This answered "Pilot notes mention CSV" from whichever project the model
+    picked, with no project attributed at all.
+    """
+    got = answer_question(con, "what do the pilot notes say about the release window",
+                          "Manager")
+    assert got.verdict == "abstain", got.text
+    assert "more than one project" in got.text.lower()
+    assert got.citations == []
+
+
+def test_a_project_scoped_question_is_attributed(con):
+    got = answer_question(
+        con, "what do the pilot notes say about the release window for Atlas checkout",
+        "Manager")
+    assert got.verdict == "answer"
+    assert got.project_id == "P001", "the answer must say which project it is about"
+    assert any(c.record_id.startswith("M") for c in got.citations)

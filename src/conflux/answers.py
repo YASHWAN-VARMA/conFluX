@@ -524,6 +524,28 @@ def _rag_answer(con, question: str, intent, role: str,
                    as_of=intent.as_of, project_id=intent.project_id,
                    attribute=intent.attribute, rows=rows, focus=focus)
 
+    # A question that names no project can retrieve from several at once. Letting
+    # the model choose one produces a confident answer about an arbitrary project:
+    # "what do the pilot notes say about the release window" answered from a
+    # different project entirely. Ask instead of guessing, unless they all agree.
+    projects = {r["project_id"] for r in rows if r.get("project_id")}
+    if not intent.project_id and len(projects) > 1:
+        names = []
+        for pid in projects:
+            row = con.execute("SELECT project_name FROM project WHERE project_id=?",
+                              (pid,)).fetchone()
+            if row:
+                names.append(row["project_name"])
+        listing = ", ".join(sorted(names)[:3])
+        ans = _empty(question, intent, role,
+                     f"That could be about more than one project: {listing}. "
+                     f"Which one did you mean?")
+        ans.mode = "rag"
+        return ans
+    if not intent.project_id and len(projects) == 1:
+        # one project in evidence: say so, so the answer is attributable
+        intent.project_id = next(iter(projects))
+
     if got and not got["insufficient"]:
         cites, rest = to_citations(rows, got["cites"], question)
         ans = Answer(

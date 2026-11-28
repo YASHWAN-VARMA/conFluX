@@ -182,6 +182,14 @@ called. There is no database server and no paid service. `make help` lists every
 
 ## Honest limits
 
+- **Hiding a project's existence is not absolute.** An unknown project id and another
+  workspace's id both return `404`, but naming a project id that exists inside *your own*
+  workspace yet is above your clearance returns the ordinary refusal. That reveals only
+  that the id exists — never its name or contents. Closing it fully would mean refusing
+  uniformly on every surface, which is a contract change we did not make on demo day.
+- **A question with no project named gets asked back.** If the evidence spans several
+  projects, conFluX asks which one rather than letting the model pick. That is deliberate,
+  but it means very broad questions need one more turn.
 - It answers **PS-01-shaped workbooks** — projects with documents, messages or meetings.
   Not any spreadsheet on earth.
 - It reads English questions. It will not translate.

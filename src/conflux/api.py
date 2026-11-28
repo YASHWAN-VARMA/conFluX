@@ -13,6 +13,7 @@ The UI is same-origin (served at `/ui`), so cookies work without CORS gymnastics
 from __future__ import annotations
 
 import json
+import os
 import re
 from pathlib import Path
 
@@ -37,8 +38,40 @@ app = FastAPI(
                 "and role-based access.",
     version="1.1.0",
 )
-app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"],
-                   allow_headers=["*"])
+# The interface is served by this same app, so it needs no CORS at all. The
+# allowlist exists for local development only; a wildcard here would let any page
+# on the internet drive this API.
+_ALLOWED_ORIGINS = sorted({
+    o.rstrip("/") for o in (
+        os.getenv("PUBLIC_URL", ""),
+        "http://127.0.0.1:8000", "http://localhost:8000",
+        "http://127.0.0.1:5173", "http://localhost:5173",
+    ) if o and o.strip()
+})
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=_ALLOWED_ORIGINS,
+    allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "ngrok-skip-browser-warning"],
+    allow_credentials=True,
+    max_age=600,
+)
+
+
+@app.middleware("http")
+async def _security_headers(request: Request, call_next):
+    """Headers that cost nothing and close the obvious browser-side holes.
+
+    No CSP here on purpose: the interface uses inline styles, so a strict policy
+    would break it. Frame denial and nosniff are the parts that matter for a
+    demo that renders user-supplied text.
+    """
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
+    response.headers.setdefault("Permissions-Policy", "geolocation=(), camera=(), microphone=()")
+    return response
 
 DEMO = "demo"
 

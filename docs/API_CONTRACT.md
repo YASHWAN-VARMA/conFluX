@@ -179,6 +179,24 @@ clearance is ever returned.
 The score is deliberately not exposed: ranking is an implementation detail, the
 snippet is the product. `POST /ask` remains the only route that answers.
 
+### `GET /graph`
+The decision map: claims as nodes, supersession as edges. Read-only, built from the
+ledger, and filtered the same way as everything else.
+
+```json
+{"role": "Staff",
+ "nodes": [{"id": "D003", "project_id": "P001", "project": "Atlas checkout",
+            "attribute": "release window", "value": "Tuesday 10:00",
+            "status": "Approved", "ts": "2026-08-08", "kind": "document",
+            "reason": "customer acceptance criteria changed",
+            "replaced_value": "Friday 18:00", "superseded": false}],
+ "edges": [{"from": "D002", "to": "D003", "kind": "supersedes"}],
+ "projects": [["P001", "Atlas checkout"]]}
+```
+
+An edge or a `superseded` flag appears only when **both** ends are visible, so the
+picture never hints at a record the caller cannot read. `as_of` narrows the map.
+
 ## Retrieval and generation
 
 `POST /ask` now has two engines, and the response says which one ran:
@@ -317,10 +335,14 @@ used to name a document.
 
 ## `GET /questions`
 
-Curated real questions grouped by intent — powers the suggestion chips.
+Curated real questions grouped by intent — powers the suggestion chips. Takes the
+usual `role` / `preview_role` / session, and is filtered to projects the caller can
+read, so it never advertises a project that would only answer with a refusal.
+A caller who can read nothing gets `groups: []`.
 
 ```json
-{"groups": [{"label": "Before I act", "why": "…",
+{"role": "Staff",
+ "groups": [{"label": "Before I act", "why": "…",
              "items": [{"q": "…", "role": "Staff", "as_of": "2026-08-12", "intent": "preflight"}]}]}
 ```
 
