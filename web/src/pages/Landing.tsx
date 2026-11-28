@@ -1,193 +1,202 @@
-import { useEffect, useRef, useState } from "react";
 import Link from "../components/Link";
-import OrbitingDots from "../components/OrbitingDots";
-import SearchInterface from "../components/SearchInterface";
-import type { Role } from "../types";
-import { EXAMPLE_QUESTIONS } from "../lib/format";
+import StarfieldOCluster from "../components/StarfieldOCluster";
 
-export default function Landing({
-  onAsk,
-}: {
-  onAsk: (question: string, role: Role, asOf: string) => void;
-}) {
-  const [expanded, setExpanded] = useState(false);
-  const [question, setQuestion] = useState("");
-  const [role, setRole] = useState<Role>("Staff");
-  const [asOf, setAsOf] = useState("2026-08-12");
-  const [barWidth, setBarWidth] = useState(560);
-  const stage = useRef<HTMLDivElement>(null);
+const STATS = [
+  ["670", "records ingested"],
+  ["240", "claims resolved"],
+  ["14/14", "benchmark queries"],
+  ["0", "unauthorised citations"],
+];
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "/" && !expanded) {
-        e.preventDefault();
-        setExpanded(true);
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [expanded]);
+const VERDICTS = [
+  ["answer", "Answered", "One approved record, cited, with the value it replaced."],
+  ["uncertain", "Unconfirmed", "Evidence exists but nothing is authoritative yet."],
+  ["refuse", "Not available", "Above your access, or not in the record — same sentence either way."],
+  ["abstain", "Not in the record", "Nothing supports the question. It says so instead of guessing."],
+];
 
-  useEffect(() => {
-    const w = stage.current?.clientWidth ?? 800;
-    setBarWidth(Math.min(720, w * 0.92));
-  }, [expanded]);
+const STEPS = [
+  ["Ingest", "A workbook of documents, messages, tasks and minutes becomes a claim ledger: project, attribute, value, status, timestamp, and what it replaced."],
+  ["Resolve", "Access, then time, then authority, then supersession. The order is fixed, the rules are in code, and the same inputs always give the same answer."],
+  ["Cite", "Every claim carries a record id and a verbatim quote. What lost — the draft, the rumour, the rejected alternative — stays visible underneath."],
+];
 
-  const submit = () => {
-    if (question.trim().length < 4) return;
-    onAsk(question.trim(), role, asOf);
-  };
-
+export default function Landing() {
   return (
-    <>
-      <div className="hero-screen" ref={stage}>
-        <OrbitingDots converge={expanded} barWidth={barWidth} />
-        <div className="landing-center">
-          <SearchInterface
-            expanded={expanded}
-            onExpand={() => setExpanded(true)}
-            question={question}
-            onQuestion={setQuestion}
-            role={role}
-            onRole={setRole}
-            asOf={asOf}
-            onAsOf={setAsOf}
-            busy={false}
-            onSubmit={submit}
-            examples={EXAMPLE_QUESTIONS}
-            onExample={(q) => { setQuestion(q); }}
-          />
-          {!expanded && (
-            <p className="tagline">
-              Find the context behind every answer. Then check who decided it.
-            </p>
-          )}
-        </div>
+    <div className="site">
+      <StarfieldOCluster dim />
 
-        <div className="wordmark">conFlu<b style={{ color: "var(--accent)" }}>X</b></div>
-
-        <a className="scroll-cue" href="#story">↓ the story</a>
-
-        <nav className="landing-nav" aria-label="Get started">
-          <Link to="/app">Live demo</Link>
-          <Link to="/login">Sign in</Link>
-          <Link to="/signup">Create a workspace</Link>
-          <a href="#story">Why this exists</a>
+      <header className="site-nav">
+        <Link to="/" className="brand" aria-label="conFluX home">
+          <span className="brand-dot" aria-hidden="true" />
+          conFlu<b>X</b>
+        </Link>
+        <nav className="site-links" aria-label="Sections">
+          <a href="#problem">Problem</a>
+          <a href="#how">How it works</a>
+          <a href="#honesty">What it won&apos;t do</a>
         </nav>
-      </div>
+        <div className="site-actions">
+          <Link to="/login" className="link-quiet">Sign in</Link>
+          <Link to="/signup" className="btn-ghost">Create workspace</Link>
+        </div>
+      </header>
 
-      <div className="narrative" id="story">
-        <section>
-          <div className="story-grid">
-            <div>
-              <h2>Monday, 9:04am. Priya left on Friday.</h2>
-              <p>
-                She knew why the release moved. She knew which document was real and which
-                was the one someone renamed to <code>FINAL_v3_use-this-one</code>. She knew
-                the Friday window was approved in August and quietly replaced in September.
-              </p>
-              <p>
-                Nobody wrote it down in one place. It is written down in <em>seven</em>{" "}
-                places, and three of them disagree.
-              </p>
-              <p className="payoff">
-                Your new joiner has the same question every new joiner has:{" "}
-                <em>&ldquo;so what are we actually doing?&rdquo;</em>
-              </p>
-            </div>
-            <div className="doc-stack">
-              <div className="doc-card primary-doc">
-                <span className="stamp approved">APPROVED</span>
-                <b>D003 · Decision record v2</b>
-                <p>release window is Tuesday 10:00, replacing Friday 18:00</p>
-              </div>
-              <div className="doc-card stale-doc">
-                <span className="stamp superseded">SUPERSEDED</span>
-                <b>D002 · Decision record v1</b>
-                <p>release window approved as Friday 18:00</p>
-              </div>
-              <div className="doc-card rumour-doc">
-                <span className="stamp chatter">CHATTER</span>
-                <b>M010 · #atlas-release</b>
-                <p>&ldquo;Pilot notes mention Friday 18:00 — check the approved decision&rdquo;</p>
-              </div>
-              <p className="note">All three mention the release window. Only one is true.</p>
-            </div>
-          </div>
-        </section>
-
-        <section>
-          <h2>Search finds what sounds right. conFluX finds what <em>is</em>.</h2>
-          <p className="sub">
-            The most similar sentence in your company is usually the stale or unapproved one,
-            because people phrase questions the way they talk.
+      <main>
+        <section className="hero-site">
+          <p className="eyebrow">INNOVEDAM 2026 · Track PS-01 “The Missing Context”</p>
+          <h1>
+            Your company already made the decision.
+            <br />
+            <span>conFluX finds the one that still counts.</span>
+          </h1>
+          <p className="lede-site">
+            An organisational-memory engine that answers from the approved record — with the
+            value it superseded, the reason it changed, and a citation for every claim.
           </p>
-          <div className="compare-grid-4">
-            <div className="compare-card no">
-              <h3>Ask your intranet</h3>
-              <p>Returns last year&rsquo;s wiki page. The page is a graveyard with a search box.</p>
-            </div>
-            <div className="compare-card no">
-              <h3>Ask a chatbot</h3>
-              <p>
-                Confidently invents a third answer, attributed to a document that does not
-                exist. Sounds great. Is wrong.
-              </p>
-            </div>
-            <div className="compare-card no">
-              <h3>Ask Priya</h3>
-              <p>Priya has left. Her status says &ldquo;away&rdquo; and has for eleven weeks.</p>
-            </div>
-            <div className="compare-card yes">
-              <h3>Ask the record</h3>
-              <p>
-                Tuesday 10:00 — approved 8 Aug, replacing Friday 18:00, because customer
-                acceptance criteria changed. Source D003, confirmed in N001.
-              </p>
-            </div>
+
+          <div className="hero-ctas">
+            <Link to="/app" className="btn-primary xl" data-ring-anchor>
+              Open the live demo
+              <span aria-hidden="true">→</span>
+            </Link>
+            <Link to="/signup" className="btn-ghost xl">Create a workspace</Link>
           </div>
+          <p className="micro">
+            Read-only demo, no signup. Runs on the organiser&apos;s dataset — 20 projects,
+            103 people, one truth per decision.
+          </p>
+
+          <dl className="stat-strip">
+            {STATS.map(([v, l]) => (
+              <div key={l}>
+                <dt>{l}</dt>
+                <dd>{v}</dd>
+              </div>
+            ))}
+          </dl>
         </section>
 
-        <section>
-          <h2>The part most tools leave out</h2>
-          <p className="sub">Four outcomes, all legitimate. &ldquo;I don&rsquo;t know&rdquo; is one of them.</p>
-          <ul className="honesty-list">
+        <section className="band-section" id="problem">
+          <div className="section-head">
+            <p className="kicker">The problem</p>
+            <h2>Monday, 9:04am. Priya left on Friday.</h2>
+            <p className="sub">
+              She knew why the release moved, and which document was real. It was written
+              down in seven places, and three of them disagree.
+            </p>
+          </div>
+
+          <div className="record-grid">
+            <article className="record-card winner">
+              <header>
+                <span className="stamp approved">Approved</span>
+                <span className="rid">D003</span>
+                <span className="when">8 Aug</span>
+              </header>
+              <p className="record-value">Tuesday 10:00</p>
+              <p className="record-note">
+                Replaces <s>Friday 18:00</s> — customer acceptance criteria changed.
+              </p>
+            </article>
+            <article className="record-card loser">
+              <header>
+                <span className="stamp superseded">Superseded</span>
+                <span className="rid">D002</span>
+                <span className="when">5 Aug</span>
+              </header>
+              <p className="record-value">Friday 18:00</p>
+              <p className="record-note">Was approved — until D003 replaced it.</p>
+            </article>
+            <article className="record-card loser">
+              <header>
+                <span className="stamp chatter">Chatter</span>
+                <span className="rid">M010</span>
+                <span className="when">6 Aug</span>
+              </header>
+              <p className="record-value">Friday 18:00</p>
+              <p className="record-note">
+                A message repeating the old window. Similarity search loves this one.
+              </p>
+            </article>
+          </div>
+          <p className="record-foot">
+            Three records mention the release window. Only one is authoritative — and
+            similarity ranks the wrong one first.
+          </p>
+        </section>
+
+        <section className="band-section" id="how">
+          <div className="section-head">
+            <p className="kicker">How it works</p>
+            <h2>A ledger, not a language model.</h2>
+            <p className="sub">
+              The model reads your question and writes the sentence. Everything that decides
+              the answer is deterministic.
+            </p>
+          </div>
+          <ol className="steps">
+            {STEPS.map(([title, body], i) => (
+              <li key={title}>
+                <span className="step-n">{String(i + 1).padStart(2, "0")}</span>
+                <h3>{title}</h3>
+                <p>{body}</p>
+              </li>
+            ))}
+          </ol>
+        </section>
+
+        <section className="band-section" id="honesty">
+          <div className="section-head">
+            <p className="kicker">Four verdicts</p>
+            <h2>“I don&apos;t know” is a supported answer.</h2>
+            <p className="sub">
+              Most tools only know how to sound confident. These are the four outcomes the
+              resolver is allowed to return.
+            </p>
+          </div>
+          <div className="verdict-grid">
+            {VERDICTS.map(([tone, label, body]) => (
+              <article key={tone} className={`verdict-card ${tone}`}>
+                <span className={`verdict ${tone}`}><i aria-hidden="true" />{label}</span>
+                <p>{body}</p>
+              </article>
+            ))}
+          </div>
+          <ul className="honest-notes">
             <li>
-              <b>The model never decides the answer.</b> It reads intent and writes sentences.
-              The value, its authority and your access come from the database.
+              <b>The model never decides the answer.</b> It may parse intent and rewrite
+              prose. The value, its authority and your access come from the database.
             </li>
             <li>
-              <b>Model guesses are marked as guesses.</b> If it proposes a claim from unfamiliar
-              text, a human confirms it first — it cannot sneak into an answer.
+              <b>Model guesses are marked as guesses.</b> A claim proposed from unfamiliar
+              text waits in a review queue until a human confirms it.
             </li>
             <li>
-              <b>A refusal and a blank look the same.</b> Above your clearance you get one
-              sentence that does not reveal whether the record exists.
-            </li>
-            <li>
-              <b>It shows what it rejected.</b> The draft, the rumour and the abandoned
-              alternative sit under every answer with the reason each one lost.
+              <b>A refusal reveals nothing.</b> “Above your clearance” and “not in the record”
+              return the same sentence, so the answer cannot be used as an existence oracle.
             </li>
           </ul>
         </section>
 
-        <div className="band">
-          <h2>Seven places, three opinions, one answer.</h2>
-          <div className="row">
-            <Link to="/app" className="ghost-btn" style={{ padding: "10px 22px", fontSize: 14 }}>
-              Try the demo workspace
+        <section className="cta-final">
+          <h2>Ask it something your onboarding doc got wrong.</h2>
+          <p className="sub">
+            The demo is open and read-only. Create a workspace to upload your own records.
+          </p>
+          <div className="hero-ctas">
+            <Link to="/app" className="btn-primary xl">
+              Open the live demo <span aria-hidden="true">→</span>
             </Link>
-            <Link to="/signup" className="submit" style={{ height: 40, padding: "0 22px" }}>
-              Upload your own records
-            </Link>
+            <Link to="/signup" className="btn-ghost xl">Create a workspace</Link>
           </div>
-        </div>
+        </section>
+      </main>
 
-        <footer className="narrative-foot">
-          <span>Built at INNOVEDAM 2026 · Track PS-01 &ldquo;The Missing Context&rdquo;</span>
-          <span>deterministic resolver · citations on every claim</span>
-        </footer>
-      </div>
-    </>
+      <footer className="site-foot">
+        <span>conFluX · built at INNOVEDAM 2026 · track PS-01</span>
+        <span>deterministic resolver · a citation on every claim</span>
+      </footer>
+    </div>
   );
 }

@@ -1,17 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import type { Role } from "../types";
 import AnimatedSearchIcon from "./AnimatedSearchIcon";
 import DateSelector from "./DateSelector";
-import RoleSelector from "./RoleSelector";
 
 interface Props {
   expanded: boolean;
   onExpand: () => void;
   question: string;
   onQuestion: (q: string) => void;
-  role: Role;
-  onRole: (r: Role) => void;
-  roleLocked?: boolean;
   asOf: string;
   onAsOf: (d: string) => void;
   busy: boolean;
@@ -109,13 +104,6 @@ export default function SearchInterface(p: Props) {
 
       {p.expanded && !p.compact && (
         <div className="search-controls">
-          {p.roleLocked ? (
-            <span className="access-note">
-              Viewing as <b>{p.role}</b> — set by your account.
-            </span>
-          ) : (
-            <RoleSelector role={p.role} onChange={p.onRole} showAccess />
-          )}
           <DateSelector value={p.asOf} onChange={p.onAsOf} />
         </div>
       )}

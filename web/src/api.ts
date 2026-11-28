@@ -45,11 +45,19 @@ async function json<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 /* ── reading ─────────────────────────────────────────────────────────────── */
-export const ask = (question: string, role: Role, asOf: string, narrate = false) =>
+/**
+ * The role is never chosen here: the server derives it from the session, and the
+ * public demo runs read-only as Staff. `previewRole` is honoured only for an
+ * admin session and is ignored for everyone else.
+ */
+export const ask = (question: string, asOf: string, previewRole?: Role | null, narrate = false) =>
   json<Answer>("/ask", {
     method: "POST",
     body: JSON.stringify({
-      question, role, as_of: asOf.includes("T") ? asOf : `${asOf}T09:00:00`, narrate,
+      question,
+      as_of: asOf.includes("T") ? asOf : `${asOf}T09:00:00`,
+      narrate,
+      ...(previewRole ? { preview_role: previewRole } : {}),
     }),
   });
 
@@ -60,11 +68,9 @@ export const getBench = () => json<BenchResult>("/bench");
 export const getLog = (limit = 30) =>
   json<{ entries: LogEntry[] }>(`/log?limit=${limit}`);
 export const getCost = () => json<Cost>("/cost");
-export const getTimeline = (projectId: string, role: Role, asOf: string) =>
+export const getTimeline = (projectId: string, asOf: string) =>
   json<TimelineResponse>(
-    `/timeline/${encodeURIComponent(projectId)}?role=${role}&as_of=${encodeURIComponent(
-      `${asOf}T09:00:00`,
-    )}`,
+    `/timeline/${encodeURIComponent(projectId)}?as_of=${encodeURIComponent(`${asOf}T09:00:00`)}`,
   );
 
 /* ── session ─────────────────────────────────────────────────────────────── */

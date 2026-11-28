@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { ApiError, ask } from "../api";
-import type { Answer, Role } from "../types";
+import type { Answer } from "../types";
 import { isUnavailable } from "../lib/format";
 import AnswerCard from "./AnswerCard";
 import EvidenceList from "./EvidenceList";
@@ -8,7 +8,7 @@ import RejectedEvidence from "./RejectedEvidence";
 
 const SAMPLE = "Our approved release window for Atlas checkout is Friday 18:00.";
 
-export default function DraftGuard({ role, asOf }: { role: Role; asOf: string }) {
+export default function DraftGuard({ asOf }: { asOf: string }) {
   const [text, setText] = useState(SAMPLE);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -19,7 +19,7 @@ export default function DraftGuard({ role, asOf }: { role: Role; asOf: string })
     setBusy(true);
     setError(null);
     try {
-      setAnswer(await ask(text.trim(), role, asOf));
+      setAnswer(await ask(text.trim(), asOf));
     } catch (e) {
       setAnswer(null);
       setError(e instanceof ApiError ? e.message : "The check failed.");
@@ -33,7 +33,7 @@ export default function DraftGuard({ role, asOf }: { role: Role; asOf: string })
       <h2>Draft Guard</h2>
       <p className="lede">
         Paste a sentence you are about to write or publish. conFluX checks it against the
-        approved record as {role}, as of {asOf}. Name the project and the attribute — for
+        approved record, as of {asOf}. Name the project and the attribute — for
         example &ldquo;the release window for Atlas checkout is Friday 18:00&rdquo;.
       </p>
       <textarea

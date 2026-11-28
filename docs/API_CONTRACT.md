@@ -56,6 +56,19 @@ claim; they stay stored and citable but will not answer questions until reviewed
 
 ### `GET /uploads` — upload history for the session's company.
 
+## Role preview *(admin only)*
+
+`POST /ask` accepts `preview_role` (`External|Staff|Manager`). It is honoured **only**
+when the session belongs to an admin, and ignored for every other role — the check is
+`_principal()` on the server, not the UI. The response reports it back:
+
+```json
+{"principal": {"auth": "session", "role": "External", "preview_as": "External", ...}}
+```
+
+The role is never taken from the request for a signed-in user; it comes from the session.
+The public demo has no session and runs read-only, defaulting to `Staff`.
+
 ## Team management *(admin only)*
 
 | Route | Body | Notes |

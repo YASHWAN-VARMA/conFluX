@@ -146,8 +146,9 @@ role × every project (`tests/test_auth.py`).
 
 ![The landing page](docs/img/landing.png)
 
-The orb expands into the question bar; the dots around it are records from every source
-drifting independently, which line up into one row the moment you ask.
+The landing page is a product page, not a search box: what the problem is, how the
+resolver works, and the four verdicts it is allowed to return. **Open the live demo**
+goes straight into the workspace, no signup.
 
 ![An answered question](docs/img/answer.png)
 
@@ -158,34 +159,43 @@ the unapproved alternative, the messages still quoting the old release window �
 collapsible panel under the answer. A similarity search would have ranked several of them
 above the correct document.
 
-**The same question, three roles.** The role switcher re-runs the current question in
-place: `External` and `Staff` get a refusal for the four restricted projects, `Manager`
-gets the answer. The refusal text is identical for "not allowed" and "not found" — the
-count is logged, never disclosed.
+**It shows the decision changing.** The timeline under every answer is the supersession
+chain itself: draft, approved, superseded, ratified, rejected — each one a record.
 
-![A refusal](docs/img/refuse.png)
-
-**The draft guard.** Type a sentence you are about to write into a document, and it is
-checked against the record before it ships. This is the inverse of search — the knowledge
-comes to you at the moment you are about to get it wrong.
+**The draft guard.** Type a sentence you are about to write into a document and it is
+checked against the record before it ships. This is the inverse of search.
 
 ![A contradiction caught](docs/img/check.png)
 
-Six more views sit behind the rail, all reading live from the API: **Projects**,
-**Timeline** (how one decision changed, record by record), **History** (the audit trail of
-every question asked), **Status** (what the deployment is running on) and **Benchmark**
-(the organiser's 14 queries, scored on the server):
+## Roles, and who can see what
 
-![The benchmark view](docs/img/benchmark.png)
+A role is assigned **when an admin invites someone**, not chosen in the UI. There is no
+role switcher: an external viewer sees what an external viewer sees, on the server, for
+every request. The demo runs read-only as **Staff**.
 
-Signing in adds **Workspace** — upload a workbook, add a meeting by hand, clear the review
-queue, invite the team. Passwords are scrypt-hashed, invitations are single-use links, and
-a reset signs you out everywhere.
+An **admin** may preview another role's view — that is a server-side check
+(`preview_role` is honoured only for an admin session and ignored for everyone else), and
+the control does not exist for any other role.
+
+![A refusal](docs/img/refuse.png)
+
+## After you sign in
+
+Signing in lands on **Home**, which states who you are, what your workspace contains, and
+gives you one obvious button into it.
+
+![Home](docs/img/home.png)
+
+**Workspace** is where the product work happens — upload a workbook, add a meeting by
+hand, clear the review queue, invite the team. Passwords are scrypt-hashed, invitations
+are single-use links, and a reset signs you out everywhere.
+
+![Workspace](docs/img/workspace.png)
 
 ![Sign in](docs/img/login.png)
 
-Every view is a deep link, so a demo can be scripted:
-`/ui/app?q=<question>&role=Manager&as_of=2026-08-24`
+Views are deep-linkable, so a demo can be scripted:
+`/ui/app?q=<question>&as_of=2026-08-24`
 
 ## Make it public
 

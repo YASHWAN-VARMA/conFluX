@@ -42,19 +42,26 @@ DEMO = "demo"
 
 
 # ─────────────────────────────────────────────────────────── principal
-def _principal(session: str | None, body_role: str | None) -> dict:
+def _principal(session: str | None, body_role: str | None,
+               preview: str | None = None, con=None) -> dict:
     """Who is asking, and for which company.
 
-    Signed in → the session decides both. Not signed in → the public demo
-    tenant, with the role the caller selected (that switcher is the demo).
+    Signed in → the session decides both. An admin may preview another role's
+    view, and only an admin: the check is here, on the server, not in the UI.
+    Not signed in → the public demo tenant, read-only.
     """
-    con = connect()
+    con = con or connect()
     if session:
         s = auth.get_session(con, session)
         if s:
-            return {"company_id": s["company_id"], "role": s["viewer_role"],
+            role = s["viewer_role"]
+            previewed = None
+            if s["role"] == "admin" and preview in ("External", "Staff", "Manager"):
+                role, previewed = preview, preview
+            return {"company_id": s["company_id"], "role": role,
                     "user_id": s["user_id"], "auth": "session",
-                    "company_name": s["company_name"], "app_role": s["role"]}
+                    "company_name": s["company_name"], "app_role": s["role"],
+                    "preview_as": previewed}
     role = body_role if body_role in ("External", "Staff", "Manager") else "Staff"
     return {"company_id": DEMO, "role": role, "user_id": None, "auth": "demo",
             "company_name": "Atlas (demo workspace)", "app_role": None}
@@ -68,6 +75,9 @@ class AskRequest(BaseModel):
     project_id: str | None = None
     attribute: str | None = None
     narrate: bool = False
+    # honoured only for an admin session; ignored for everyone else
+    preview_role: str | None = Field(default=None,
+                                     pattern="^(External|Staff|Manager)$")
 
 
 class SignupRequest(BaseModel):
@@ -407,7 +417,7 @@ def review_dismiss(record_id: str,
 # ─────────────────────────────────────────────────────────── ask
 @app.post("/ask")
 def ask(req: AskRequest, conflux_session: str | None = Cookie(default=None)) -> dict:
-    who = _principal(conflux_session, req.role)
+    who = _principal(conflux_session, req.role, req.preview_role)
     con = connect()
 
     # a signed-in user may only name a project that belongs to their company

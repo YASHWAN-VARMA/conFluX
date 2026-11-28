@@ -30,10 +30,12 @@ reasoning, including why retrieval-only fails on this corpus.
 
 ## Ownership
 
-- Junior 1 owns `web/src/App.tsx`, `web/src/main.tsx`, `web/src/styles.css`,
-  `web/src/components/Sidebar.tsx`.
-- Junior 2 owns `web/src/components/AnswerCard.tsx`, `web/src/api.ts`,
-  `web/src/types.ts`.
+- Junior 1 owns `web/src/App.tsx`, `web/src/AppShell.tsx`, `web/src/main.tsx`,
+  `web/src/styles.css`, `web/src/pages/`, `web/src/router.ts`, and the view
+  components (`ProjectsView`, `TimelineView`, `SearchHistory`, `DraftGuard`,
+  `SystemStatus`, `BenchmarkView`).
+- Junior 2 owns `web/src/components/AnswerCard.tsx`, `SearchInterface.tsx`,
+  `SearchResults.tsx`, the evidence components, `web/src/api.ts`, `web/src/types.ts`.
 - Senior 1 owns `src/conflux/api.py`, `ingest.py`, `config.py`, `schema.py`,
   `cli.py`, and maintains `docs/API_CONTRACT.md` and `docs/DATABASE_SCHEMA.md`.
 - Senior 2 owns `src/conflux/extract.py`, `intent.py`, `resolve.py`,

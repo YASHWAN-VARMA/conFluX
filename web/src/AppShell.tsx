@@ -1,11 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, ask, getHealth, getProjects, getSuggestions, logout } from "./api";
 import BenchmarkView from "./components/BenchmarkView";
-import DraftGuard from "./components/DraftGuard";
 import DateSelector from "./components/DateSelector";
+import DraftGuard from "./components/DraftGuard";
 import Link from "./components/Link";
 import ProjectsView from "./components/ProjectsView";
-import RoleSelector from "./components/RoleSelector";
 import SearchHistory from "./components/SearchHistory";
 import SearchInterface from "./components/SearchInterface";
 import SearchResults from "./components/SearchResults";
@@ -13,8 +12,10 @@ import SystemStatus from "./components/SystemStatus";
 import TimelineView from "./components/TimelineView";
 import WorkspaceView from "./components/WorkspaceView";
 import { navigate } from "./router";
-import type { Answer, Health, Me, Project, Role, SuggestionGroup, View } from "./types";
-import { APP_ROLE_TO_VIEWER, EXAMPLE_QUESTIONS } from "./lib/format";
+import type {
+  Answer, Health, Me, Project, Role, SuggestionGroup, View,
+} from "./types";
+import { EXAMPLE_QUESTIONS } from "./lib/format";
 
 const ITEMS: [View, string][] = [
   ["search", "Search"],
@@ -25,6 +26,8 @@ const ITEMS: [View, string][] = [
   ["status", "Status"],
   ["bench", "Benchmark"],
 ];
+
+const PREVIEW_ROLES: Role[] = ["External", "Staff", "Manager"];
 
 function errorText(e: unknown): string {
   if (e instanceof ApiError) {
@@ -45,12 +48,9 @@ export default function AppShell({
   initialQuery: URLSearchParams;
 }) {
   const signedIn = Boolean(me?.authenticated);
-  const lockedRole: Role | null = signedIn
-    ? (APP_ROLE_TO_VIEWER[me?.user?.role ?? "staff"] ?? "Staff")
-    : null;
+  const isAdmin = me?.user?.role === "admin";
 
   const [view, setView] = useState<View>("search");
-  const [role, setRole] = useState<Role>("Staff");
   const [asOf, setAsOf] = useState("2026-08-12");
   const [question, setQuestion] = useState("");
   const [answer, setAnswer] = useState<Answer | null>(null);
@@ -61,8 +61,8 @@ export default function AppShell({
   const [groups, setGroups] = useState<SuggestionGroup[]>([]);
   const [health, setHealth] = useState<Health | null>(null);
   const [timelineProject, setTimelineProject] = useState("");
-
-  const activeRole: Role = lockedRole ?? role;
+  // admin-only: look at the answer another role would get. Server-enforced.
+  const [preview, setPreview] = useState<Role | "">("");
 
   const refreshData = useCallback(async () => {
     try {
@@ -82,55 +82,69 @@ export default function AppShell({
   }, [refreshData]);
 
   const run = useCallback(
-    async (q: string, r: Role, d: string) => {
+    async (q: string, d: string) => {
       setBusy(true);
       setError(null);
       setView("search");
       try {
-        setAnswer(await ask(q, r, d));
+        setAnswer(await ask(q, d, isAdmin && preview ? preview : null));
       } catch (e) {
         setError(errorText(e));
       } finally {
         setBusy(false);
       }
     },
-    [],
+    [isAdmin, preview],
   );
 
-  // deep link: /app?q=…&role=…&as_of=…  (the landing page hands off here)
+  // deep link: /ui/app?q=…&as_of=…
   const [booted, setBooted] = useState(false);
   useEffect(() => {
     if (booted) return;
     const q = initialQuery.get("q");
-    const r = initialQuery.get("role") as Role | null;
     const d = initialQuery.get("as_of");
-    if (r) setRole(r);
     if (d) setAsOf(d);
     if (q) {
       setQuestion(q);
-      void run(q, (lockedRole ?? r) ?? "Staff", d ?? "2026-08-12");
+      void run(q, d ?? "2026-08-12");
+      setBooted(true);
+      return;
     }
     setBooted(true);
-  }, [initialQuery, run, booted, lockedRole]);
+  }, [initialQuery, run, booted]);
+
+  // a session can expire while Home is open; never leave the main pane blank
+  useEffect(() => {
+    if (view === "home" && !signedIn) setView("search");
+  }, [view, signedIn]);
+
+  // a signed-in person lands on Home, where their workspace is one click away
+  const routed = useRef(false);
+  useEffect(() => {
+    if (routed.current) return;
+    if (!initialQuery.get("q")) {
+      if (signedIn) setView("home");
+      routed.current = true;
+    }
+  }, [signedIn, initialQuery]);
 
   const submit = () => {
-    if (question.trim().length >= 4) void run(question, activeRole, asOf);
-  };
-
-  const switchRole = (r: Role) => {
-    if (lockedRole) return;
-    setRole(r);
-    if (answer) void run(answer.question, r, asOf);
+    if (question.trim().length >= 4) void run(question, asOf);
   };
 
   const switchAsOf = (d: string) => {
     setAsOf(d);
-    if (answer) void run(answer.question, activeRole, d);
+    if (answer) void run(answer.question, d);
+  };
+
+  const changePreview = (r: Role | "") => {
+    setPreview(r);
+    if (answer) void run(answer.question, asOf);
   };
 
   const pickProject = (p: Project) => {
     setQuestion(`Tell me everything about ${p.project_name}`);
-    void run(`Tell me everything about ${p.project_name}`, activeRole, asOf);
+    void run(`Tell me everything about ${p.project_name}`, asOf);
   };
 
   const examples = useMemo(() => {
@@ -145,26 +159,34 @@ export default function AppShell({
     navigate("/");
   };
 
+  const openWorkspace = () => setView("workspace");
+
   return (
     <div className="shell">
       <header className="topbar">
         <Link to="/" className="brandmark" aria-label="conFluX home">
-          conFlu<b style={{ color: "var(--accent)" }}>X</b>
+          <span className="brand-dot" aria-hidden="true" />
+          conFlu<b>X</b>
         </Link>
+
         <div className="top-controls">
           {signedIn ? (
             <>
-              <span className="company-tag">{me?.company.name}</span>
-              <span className="role-badge">{me?.user?.role}</span>
-              <button type="button" className="ghost-btn sm" onClick={doLogout}>
-                Sign out
+              <button type="button" className="company-pill" onClick={openWorkspace}
+                      title="Open your workspace">
+                {me?.company.name}
+                <span className="role-badge">{me?.user?.role}</span>
               </button>
+              <button type="button" className="btn-primary sm" onClick={openWorkspace}>
+                Workspace
+              </button>
+              <button type="button" className="link-quiet" onClick={doLogout}>Sign out</button>
             </>
           ) : (
             <>
-              <span className="company-tag" title="the organiser's dataset">demo workspace</span>
-              <RoleSelector role={role} onChange={switchRole} />
-              <Link to="/login" className="ghost-btn sm">Sign in</Link>
+              <span className="demo-pill">Live demo · read-only</span>
+              <Link to="/login" className="link-quiet">Sign in</Link>
+              <Link to="/signup" className="btn-primary sm">Create workspace</Link>
             </>
           )}
           <DateSelector value={asOf} onChange={switchAsOf} />
@@ -172,6 +194,15 @@ export default function AppShell({
       </header>
 
       <nav className="rail" aria-label="Workspace">
+        {signedIn && (
+          <>
+            <button type="button" className={view === "home" ? "on" : ""}
+                    onClick={() => setView("home")}>
+              Home
+            </button>
+            <div className="rule" />
+          </>
+        )}
         {ITEMS.map(([v, label]) => (
           <button
             key={v} type="button" className={v === view ? "on" : ""}
@@ -182,41 +213,62 @@ export default function AppShell({
           </button>
         ))}
         <div className="rule" />
-        <button
-          type="button" className={view === "workspace" ? "on" : ""}
-          onClick={() => setView("workspace")}
-        >
-          Workspace
+        <button type="button" className={view === "workspace" ? "on" : ""}
+                onClick={() => setView("workspace")}>
+          {signedIn ? "Workspace" : "Your workspace"}
         </button>
-        {!signedIn && (
-          <Link to="/signup" className="ghost-btn sm" style={{ margin: "8px 10px" }}>
-            Create workspace
-          </Link>
-        )}
       </nav>
 
       <main className="main">
+        {view === "home" && me && (
+          <HomeView
+            me={me}
+            projects={projects}
+            health={health}
+            onOpenWorkspace={openWorkspace}
+            onAsk={() => setView("search")}
+          />
+        )}
+
         {view === "search" && (
           <>
             <SearchInterface
               expanded question={question} onQuestion={setQuestion}
               onExpand={() => {}}
-              role={activeRole} onRole={switchRole} roleLocked={Boolean(lockedRole)}
               asOf={asOf} onAsOf={switchAsOf} busy={busy} onSubmit={submit} compact
-              onGoWorkspace={() => setView("workspace")}
+              onGoWorkspace={openWorkspace}
               examples={answer ? [] : examples}
-              onExample={(q) => { setQuestion(q); void run(q, activeRole, asOf); }}
+              onExample={(q) => { setQuestion(q); void run(q, asOf); }}
             />
+
+            {isAdmin && (
+              <div className="preview-row">
+                <label>
+                  Preview as
+                  <select value={preview} onChange={(e) => changePreview(e.target.value as Role | "")}>
+                    <option value="">My own role (admin)</option>
+                    {PREVIEW_ROLES.map((r) => (
+                      <option key={r} value={r}>{r}</option>
+                    ))}
+                  </select>
+                </label>
+                <span className="hint">
+                  Admin only. Shows the answer that role would receive — the check runs on
+                  the server, and other roles have no such control.
+                </span>
+              </div>
+            )}
+
             <div className="q-meta">
               <span className="chip"><b>Corpus</b> {health?.records ?? "—"} records</span>
               <span className="chip"><b>Claims</b> {health?.claims ?? "—"}</span>
               <span className="chip"><b>Workspace</b> {health?.company ?? "—"}</span>
             </div>
+
             {(answer || error || busy) && (
               <SearchResults
-                question={question} role={activeRole} asOf={asOf} busy={busy}
+                question={question} asOf={asOf} busy={busy}
                 answer={answer} error={error} onRetry={submit}
-                compareRoles={!lockedRole}
               />
             )}
           </>
@@ -233,17 +285,15 @@ export default function AppShell({
         {view === "timeline" && (
           <TimelineView
             projects={projects} projectId={timelineProject} onProject={setTimelineProject}
-            role={activeRole} asOf={asOf}
+            asOf={asOf}
           />
         )}
 
         {view === "history" && (
-          <SearchHistory
-            onReplay={(q) => { setQuestion(q); void run(q, activeRole, asOf); }}
-          />
+          <SearchHistory onReplay={(q) => { setQuestion(q); void run(q, asOf); }} />
         )}
 
-        {view === "guard" && <DraftGuard role={activeRole} asOf={asOf} />}
+        {view === "guard" && <DraftGuard asOf={asOf} />}
         {view === "status" && <SystemStatus />}
         {view === "bench" && <BenchmarkView />}
 
@@ -255,23 +305,79 @@ export default function AppShell({
             />
           ) : (
             <div className="view">
-              <h2>Workspace</h2>
+              <h2>Your workspace</h2>
               <p className="lede">
-                Creating a workspace gives you a private place to upload your own workbook,
-                add meetings by hand and invite your team. The demo workspace is read-only.
+                The demo workspace is read-only and shared. Create your own to upload a
+                workbook, add meetings by hand and invite your team — your records stay
+                invisible to every other company.
               </p>
               <div className="row">
-                <Link to="/signup" className="submit" style={{ height: 40, padding: "0 20px" }}>
-                  Create a workspace
-                </Link>
-                <Link to="/login" className="ghost-btn" style={{ padding: "9px 18px" }}>
-                  Sign in
-                </Link>
+                <Link to="/signup" className="btn-primary">Create a workspace</Link>
+                <Link to="/login" className="btn-ghost">Sign in</Link>
               </div>
             </div>
           )
         )}
       </main>
+    </div>
+  );
+}
+
+function HomeView({
+  me, projects, health, onOpenWorkspace, onAsk,
+}: {
+  me: Me;
+  projects: Project[];
+  health: Health | null;
+  onOpenWorkspace: () => void;
+  onAsk: () => void;
+}) {
+  const first = (me.user?.name ?? "there").split(" ")[0];
+  const team = me.team?.length ?? 1;
+  return (
+    <div className="view home">
+      <p className="kicker">Signed in</p>
+      <h2>Good to see you, {first}.</h2>
+      <p className="lede">
+        You are an <b>{me.user?.role}</b> at <b>{me.company.name}</b>.
+      </p>
+
+      <article className="workspace-card">
+        <header>
+          <div>
+            <h3>{me.company.name}</h3>
+            <p className="hint">
+              {health?.records ?? 0} records · {health?.claims ?? 0} claims ·{" "}
+              {projects.length} visible projects · {team} member{team === 1 ? "" : "s"}
+            </p>
+          </div>
+          <span className="role-badge">{me.user?.role}</span>
+        </header>
+
+        {(health?.records ?? 0) === 0 && (
+          <p className="notice">
+            This workspace has no records yet. Upload a workbook to give it something to
+            answer from.
+          </p>
+        )}
+
+        <div className="workspace-actions">
+          <button type="button" className="btn-primary xl" onClick={onOpenWorkspace}>
+            Open your workspace <span aria-hidden="true">→</span>
+          </button>
+          <button type="button" className="btn-ghost xl" onClick={onAsk}>
+            Ask a question
+          </button>
+        </div>
+
+        <ul className="workspace-facts">
+          <li><b>Team.</b> {team} people, roles fixed when you invite them.</li>
+          <li><b>Records.</b> Uploads replace this workspace&apos;s corpus, never another&apos;s.</li>
+          <li><b>Access.</b> {me.user?.role === "external"
+            ? "As an external viewer you see no internal records."
+            : "Your role decides what you can see, on the server."}</li>
+        </ul>
+      </article>
     </div>
   );
 }

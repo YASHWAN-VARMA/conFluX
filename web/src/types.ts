@@ -4,6 +4,7 @@ export type Verdict = "answer" | "uncertain" | "refuse" | "abstain";
 export type Role = "External" | "Staff" | "Manager";
 
 export type View =
+  | "home"
   | "search"
   | "projects"
   | "timeline"

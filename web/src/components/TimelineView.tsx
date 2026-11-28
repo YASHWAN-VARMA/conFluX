@@ -1,16 +1,15 @@
 import { useEffect, useState } from "react";
 import { ApiError, getTimeline } from "../api";
-import type { Project, Role, TimelineResponse } from "../types";
+import type { Project, TimelineResponse } from "../types";
 import { UNAVAILABLE_TEXT, shortId } from "../lib/format";
 import DecisionTimeline from "./DecisionTimeline";
 
 export default function TimelineView({
-  projects, projectId, onProject, role, asOf,
+  projects, projectId, onProject, asOf,
 }: {
   projects: Project[];
   projectId: string;
   onProject: (id: string) => void;
-  role: Role;
   asOf: string;
 }) {
   const [data, setData] = useState<TimelineResponse | null>(null);
@@ -25,7 +24,7 @@ export default function TimelineView({
     let live = true;
     setBusy(true);
     setError(null);
-    getTimeline(projectId, role, asOf)
+    getTimeline(projectId, asOf)
       .then((d) => live && setData(d))
       .catch((e) => {
         if (!live) return;
@@ -36,7 +35,7 @@ export default function TimelineView({
     return () => {
       live = false;
     };
-  }, [projectId, role, asOf]);
+  }, [projectId, asOf]);
 
   const hidden = data ? data.verdict === "refuse" || data.verdict === "abstain" : false;
 
@@ -44,7 +43,7 @@ export default function TimelineView({
     <div className="view">
       <h2>Timeline</h2>
       <p className="lede">
-        How a decision changed over time, as {role}, as of {asOf}. Every point is a record.
+        How a decision changed over time, as of {asOf}. Every point is a record.
       </p>
       <label className="field">
         <span>Project</span>

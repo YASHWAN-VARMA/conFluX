@@ -11,3 +11,6 @@ src/*.egg-info/
 *.egg-info/
 web/node_modules/
 web/dist/
+
+# runtime: uploaded workbooks
+data/uploads/

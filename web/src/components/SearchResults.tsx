@@ -1,22 +1,19 @@
-import type { Answer, Role } from "../types";
+import type { Answer } from "../types";
 import { fmtDate, isUnavailable, shortId } from "../lib/format";
 import AnswerCard from "./AnswerCard";
 import DecisionTimeline from "./DecisionTimeline";
 import EvidenceList from "./EvidenceList";
 import RejectedEvidence from "./RejectedEvidence";
-import RoleCompare from "./RoleCompare";
 
 export default function SearchResults({
-  question, role, asOf, busy, answer, error, onRetry, compareRoles = true,
+  question, asOf, busy, answer, error, onRetry,
 }: {
   question: string;
-  role: Role;
   asOf: string;
   busy: boolean;
   answer: Answer | null;
   error: string | null;
   onRetry: () => void;
-  compareRoles?: boolean;
 }) {
   const unavailable = answer ? isUnavailable(answer) : false;
   const status = busy ? "Resolving" : error ? "Failed" : answer ? "Complete" : "Idle";
@@ -26,7 +23,7 @@ export default function SearchResults({
       <header className="q-header">
         <h2>{answer?.question ?? question}</h2>
         <div className="q-meta">
-          <span className="chip"><b>Role</b> {answer?.role ?? role}</span>
+          <span className="chip"><b>Role</b> {answer?.role ?? "—"}</span>
           <span className="chip"><b>As of</b> {fmtDate(answer?.as_of ?? asOf)}</span>
           <span className={`chip status-${status.toLowerCase()}`}><b>Status</b> {status}</span>
           {answer && !unavailable && (
@@ -96,8 +93,6 @@ export default function SearchResults({
               )}
             </>
           )}
-
-          {compareRoles && <RoleCompare question={answer.question} asOf={asOf} />}
         </div>
       )}
     </div>

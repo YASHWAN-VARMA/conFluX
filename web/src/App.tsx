@@ -47,16 +47,7 @@ export default function App() {
     case "/reset":  return <Reset token={token} />;
     case "/join":   return <Join token={token} />;
     default:
-      return (
-        <Landing
-          onAsk={(q, role, asOf) => {
-            const p = new URLSearchParams({ q, role, as_of: asOf });
-            // eslint-disable-next-line no-restricted-globals
-            window.history.pushState({}, "", `/ui/app?${p.toString()}`);
-            window.dispatchEvent(new PopStateEvent("popstate"));
-          }}
-        />
-      );
+      return <Landing />;
   }
 }
 
