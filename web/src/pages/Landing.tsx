@@ -1,5 +1,4 @@
 import Link from "../components/Link";
-import StarfieldOCluster from "../components/StarfieldOCluster";
 import type { Me } from "../types";
 
 const STATS = [
@@ -26,8 +25,6 @@ export default function Landing({ me }: { me: Me | null }) {
   const signedIn = Boolean(me?.authenticated);
   return (
     <div className="site">
-      <StarfieldOCluster dim />
-
       <header className="site-nav">
         <Link to="/" className="brand" aria-label="conFluX home">
           <span className="brand-dot" aria-hidden="true" />
