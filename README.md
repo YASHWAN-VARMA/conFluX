@@ -4,8 +4,15 @@
 
 ### [▶ Open the live demo](https://amuser-eggbeater-evident.ngrok-free.dev)
 
-`https://amuser-eggbeater-evident.ngrok-free.dev` — no signup, read-only, runs on the
-organiser's dataset. The first visit shows an ngrok interstitial once; click **Visit Site**.
+The landing page opens the read-only demo workspace on the organiser's dataset. Creating
+your own company is a separate signup: the first user becomes its admin and invites everyone
+else with a role. The first visit shows an ngrok interstitial once; click **Visit Site**.
+
+**Contents:** [Quick start](#quick-start) · [Try the demo](#try-the-demo-in-two-minutes) ·
+[Results](#results) · [Architecture](#architecture) · [Access control](#access-control) ·
+[Role-access test results](#role-access-test-results-live-demo-28-nov-2026) ·
+[Interface](#the-interface) · [API](#api-at-a-glance) · [Run it](#run-it) ·
+[Layout](#layout) · [What is not claimed](#what-is-not-claimed)
 
 > A question like *"what is the current approved release window for Atlas checkout, and
 > why did it change?"* has a correct answer in the record — and three wrong ones that are
@@ -36,6 +43,36 @@ $ python -m conflux ask "What is the current approved release window for Atlas c
 ```
 
 Showing what was **rejected** is the point. A demo that only shows the right answer proves nothing.
+
+---
+
+## Quick start
+
+```bash
+git clone https://github.com/YASHWAN-VARMA/conFluX.git && cd conFluX
+make setup      # venv + dependencies + .env  (Python 3.10+)
+make ingest     # workbook -> data/corpus.db
+make ask Q="What is the current approved release window for Atlas checkout, and why did it change?" ROLE=Staff
+```
+
+No API key is needed to get correct answers: set `OFFLINE=1` in `.env` and the model is never
+called. For the web interface, `make serve` builds it with npm and serves it on
+http://127.0.0.1:8000/ui/. More commands are under [Run it](#run-it).
+
+## Try the demo in two minutes
+
+1. Open the live demo and click **Visit Site** on the ngrok page.
+2. Ask: *what is the current approved release window for Atlas checkout, and why did it change?*
+   Expect **Tuesday 10:00**, replacing Friday 18:00, with evidence D003, D002, N001 and a panel of
+   rejected records.
+3. Open the **rejected** panel and the **timeline**. Both show records that were considered and
+   not used.
+4. Ask the same question as an **External** viewer (`--role External` on the CLI, or `role` in the `/ask` body on the demo workspace). The answer is a refusal with no value and no
+   citations. The wording is identical to "nothing recorded".
+5. Ask about **Ember mobile** as Staff (refused) and as Manager (answered), the same way. See
+   [Role-access test results](#role-access-test-results-live-demo-28-nov-2026).
+6. To use your own data, sign up to create a company, upload a workbook in **Workspace**, and
+   invite teammates with a role.
 
 ---
 
@@ -94,7 +131,7 @@ recording the system's own output. [bench/keys.json](bench/keys.json) documents 
                          │ 6 verdict       answer|uncertain|refuse|abstain│
                          └──────┬───────────────────────────────────────┘
                                 │
-                         answer object ──▶ CLI · HTTP · (UI later)
+                         answer object ──▶ CLI · HTTP API · web UI
                          {value, previous_value, reason, citations[],
                           rejected[], withheld{}, confidence, verdict}
 ```
@@ -197,7 +234,7 @@ the reader used, and answers from that record with its status attached:
 | `how many days do the pilot notes mention` | M027, M035, M043 | **30 days** |
 | `what is the approved retention period` | D008, D007, N002 | **90 days** (ledger) |
 
-## Any workbook, not just ours
+## Choosing the right project
 
 
 
@@ -222,7 +259,7 @@ named:
 
 The landing page is a product page, not a search box: what the problem is, how the
 resolver works, and the four verdicts it is allowed to return. **Open the live demo**
-goes straight into the workspace, no signup.
+opens the read-only demo workspace on the organiser's dataset. Signing up creates your own company, with you as its admin; everyone else joins by invite.
 
 ![An answered question](docs/img/answer.png)
 
@@ -287,17 +324,53 @@ A serverless host (Vercel, Netlify) cannot run this app: SQLite needs a disk, an
 serverless filesystems are read-only and ephemeral — every upload would vanish.
 See [docs/WORKFLOW.md](docs/WORKFLOW.md) for the caveats.
 
+## Role-access test results (live demo, 28 Nov 2026)
+
+Tested against the public demo with one fresh account per role (admin invites each role, invitee sets a password through the single-use link). Demo credentials are not published here; they are held privately by the team.
+
+| Check | External | Staff | Manager |
+|---|---|---|---|
+| Sign up, invite, accept, login | pass | pass | pass |
+| Session role reported by server | External | Staff | Manager |
+| Atlas checkout release window (Internal) | refuse | answer: Tuesday 10:00, was Friday 18:00 (D003, D002, N001) | answer: same |
+| Ember mobile (fully Restricted) | refuse | refuse | answer: 24-hour coverage, was business hours (D023, D022, N005) |
+| Claiming a higher role in the request body while logged in | ignored (server role wins) | ignored | n/a |
+
+What this shows:
+- Access is decided on the server from the session role. A body-supplied `role` cannot raise a logged-in user's access.
+- External never receives a value or citation. Staff is blocked from Restricted projects. Manager sees everything.
+- Refusal wording is the same as the "nothing recorded" wording, so a restricted record's existence is not revealed.
+
+Caveat: a newly signed-up company starts with an empty workspace, so its users get "abstain" on every question until a workbook is uploaded. The seeded organiser dataset is served by the demo workspace, where the role is set per request.
+
+## API at a glance
+
+Full contract: [docs/API_CONTRACT.md](docs/API_CONTRACT.md). Interactive docs at `/docs` when
+the server runs.
+
+| Area | Endpoints |
+|---|---|
+| Ask | `POST /ask`, `GET /questions`, `GET /projects`, `GET /projects/{id}`, `GET /timeline/{id}` |
+| Accounts | `POST /auth/signup`, `/auth/login`, `/auth/logout`, `GET /auth/me`, `POST /auth/invite`, `/auth/accept-invite`, `/auth/forgot`, `/auth/reset` |
+| Workspace | `POST /uploads`, `GET /uploads`, `POST /records`, `GET /review`, `POST /review/{id}` |
+| Status | `GET /health`, `GET /bench`, `GET /log`, `GET /cost` |
+
 ## Run it
 
 ```bash
 make setup          # venv + deps + .env
 make ingest         # workbook → data/corpus.db  (~1 s)
-make test           # 47 tests
+make test           # 125 test functions, 20 files
 make bench          # scoreboard
-make ui             # build the React interface
+make ui             # build the React interface (needs Node and npm)
 make serve          # http://127.0.0.1:8000/ui/   (API docs at /docs)
 make ask Q="What is the current approved retry limit for Delta support, and why did it change?" ROLE=Staff
+make report         # bench + regenerate docs/EVALUATION.md
+make dev            # interface hot reload on :5173 (run `make serve` too)
+make clean          # remove generated data (keeps .env and corpus)
 ```
+
+`make help` lists every target. `make ask` also takes `ASOF=YYYY-MM-DD`.
 
 `make check` prints configuration with the key masked, plus data and cache state.
 
@@ -324,9 +397,22 @@ src/conflux/
   llm.py       one client, retries across models, disk cache, masked key
   bench.py     scoring + the as-of regression sweep
   cli.py       ingest · ask · bench · check · serve
-  api.py       FastAPI (JSON; UI deliberately last)
-tests/         29 tests: data, extraction, verdicts, as-of, access, secrets
+  intent.py    question -> intent (rules first)
+  answers.py   intent -> answer, one function per question type
+  pipeline.py  workbook in, working memory out
+  schema_map.py  alias-based sheet and column mapping for other workbooks
+  retrieve.py  BM25 retrieval, access-filtered before scoring
+  rag.py       grounded generation for questions the ledger abstains on
+  auth.py      accounts, companies, sessions, invites (standard library only)
+  compose.py   composer and review queue for adding records by hand
+  mail.py      optional email
+  samples.py   sample questions shown in the UI
+  api.py       FastAPI: /ask, auth, uploads, review queue, and the built UI at /ui/
+tests/         125 test functions in 20 files: data, extraction, verdicts, as-of, access, secrets
 bench/keys.json  hand-written expectations for the 14 practice queries
+web/           React + Vite interface (built into web/dist by `make ui`)
+docs/          architecture, API contract, schema, decisions, evaluation, demo script
+scripts/       public.sh (permanent public URL through ngrok)
 ```
 
 ---
