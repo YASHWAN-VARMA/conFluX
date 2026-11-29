@@ -4,7 +4,7 @@ This document outlines the roles and contributions of each team member involved 
 
 ## Team Members & Responsibilities
 
-### 1. Meet Choudhary – UI/UX Design
+### 1. Meet Chaudhari – UI/UX Design
 - Designed the user interface and overall visual experience.
 - Worked on the layout, visual components, and user interaction flow.
 
