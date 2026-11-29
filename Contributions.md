@@ -22,12 +22,13 @@ This document outlines the roles and contributions of each team member involved 
 - Conducted research relevant to the problem statement and project.
 - Tested application functionality and identified potential issues.
 - Helped validate the system through testing and feedback.
+- Contributed to system architecture 
 
 ### 5. Sai Ragavender – Research, Ideas & Project Management
 - Created the project video presentation.
 - Contributed to research, brainstorming, and idea generation.
 - Assisted with project management and coordination.
-- Contributed to system architecture and overall planning.
+-Contributed to Workflow and overall planning.
 
 ## Team Collaboration
 
